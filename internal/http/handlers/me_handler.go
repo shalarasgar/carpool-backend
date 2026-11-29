@@ -14,13 +14,12 @@ import (
 	"github.com/shalarasgar/carpool-backend/internal/http/middleware"
 	"github.com/shalarasgar/carpool-backend/internal/media"
 	"github.com/shalarasgar/carpool-backend/internal/ride"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 )
 
 // Me serves the caller's profile, phone change, vehicles, public profiles, and locations.
 type Me struct {
 	Logger   *slog.Logger
-	Profiles *service.Profiles
+	Profiles profilesService
 	DevMode  bool
 }
 

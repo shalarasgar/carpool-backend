@@ -8,13 +8,12 @@ import (
 
 	"github.com/shalarasgar/carpool-backend/internal/activity"
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 )
 
 // Analytics serves the admin activity report. Only counts, never user ids.
 type Analytics struct {
 	Logger  *slog.Logger
-	Service *service.Analytics
+	Service analyticsService
 }
 
 type dayCountDTO struct {

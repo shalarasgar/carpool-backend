@@ -18,7 +18,7 @@ import (
 // StaffHandler serves panel sign-in, the staff list and the audit log.
 type StaffHandler struct {
 	Logger  *slog.Logger
-	Service *service.Staff
+	Service staffService
 }
 
 type staffDTO struct {

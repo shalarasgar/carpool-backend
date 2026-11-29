@@ -9,7 +9,6 @@ import (
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/http/middleware"
 	"github.com/shalarasgar/carpool-backend/internal/ride"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 	"github.com/shalarasgar/carpool-backend/internal/smsqueue"
 	"github.com/shalarasgar/carpool-backend/internal/staff"
 )
@@ -17,7 +16,7 @@ import (
 // Moderation serves user blocks and reports.
 type Moderation struct {
 	Logger  *slog.Logger
-	Service *service.Moderation
+	Service moderationService
 }
 
 // Block serves POST /v1/users/{id}/block.
@@ -79,8 +78,8 @@ func (h Moderation) Report(w http.ResponseWriter, r *http.Request) {
 // deletion. It is protected by the admin token.
 type AdminUsers struct {
 	Logger     *slog.Logger
-	Moderation *service.Moderation
-	Profiles   *service.Profiles
+	Moderation moderationService
+	Profiles   profilesService
 	Audit      AuditRecorder
 }
 

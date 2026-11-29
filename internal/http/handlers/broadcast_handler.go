@@ -12,7 +12,6 @@ import (
 	"github.com/shalarasgar/carpool-backend/internal/broadcast"
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/http/middleware"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 	"github.com/shalarasgar/carpool-backend/internal/smsqueue"
 	"github.com/shalarasgar/carpool-backend/internal/staff"
 )
@@ -20,7 +19,7 @@ import (
 // AdminBroadcasts serves the panel's news broadcasts. Every route needs the admin role.
 type AdminBroadcasts struct {
 	Logger  *slog.Logger
-	Service *service.Broadcasts
+	Service broadcastsService
 	Audit   AuditRecorder
 }
 
@@ -232,7 +231,7 @@ func (h AdminBroadcasts) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h AdminBroadcasts) transition(action string,
-	f func(*service.Broadcasts, *http.Request, string) (broadcast.Broadcast, error)) http.HandlerFunc {
+	f func(broadcastsService, *http.Request, string) (broadcast.Broadcast, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		b, err := f(h.Service, r, chi.URLParam(r, "id"))
 		if err != nil {
@@ -246,28 +245,28 @@ func (h AdminBroadcasts) transition(action string,
 
 // Launch schedules a draft → broadcast.
 func (h AdminBroadcasts) Launch() http.HandlerFunc {
-	return h.transition(staff.ActionBroadcastLaunch, func(s *service.Broadcasts, r *http.Request, id string) (broadcast.Broadcast, error) {
+	return h.transition(staff.ActionBroadcastLaunch, func(s broadcastsService, r *http.Request, id string) (broadcast.Broadcast, error) {
 		return s.Launch(r.Context(), id)
 	})
 }
 
 // Pause stops a scheduled broadcast → broadcast.
 func (h AdminBroadcasts) Pause() http.HandlerFunc {
-	return h.transition(staff.ActionBroadcastPause, func(s *service.Broadcasts, r *http.Request, id string) (broadcast.Broadcast, error) {
+	return h.transition(staff.ActionBroadcastPause, func(s broadcastsService, r *http.Request, id string) (broadcast.Broadcast, error) {
 		return s.Pause(r.Context(), id)
 	})
 }
 
 // Resume schedules a paused broadcast from now → broadcast.
 func (h AdminBroadcasts) Resume() http.HandlerFunc {
-	return h.transition(staff.ActionBroadcastResume, func(s *service.Broadcasts, r *http.Request, id string) (broadcast.Broadcast, error) {
+	return h.transition(staff.ActionBroadcastResume, func(s broadcastsService, r *http.Request, id string) (broadcast.Broadcast, error) {
 		return s.Resume(r.Context(), id)
 	})
 }
 
 // Cancel stops a broadcast for good → broadcast.
 func (h AdminBroadcasts) Cancel() http.HandlerFunc {
-	return h.transition(staff.ActionBroadcastCancel, func(s *service.Broadcasts, r *http.Request, id string) (broadcast.Broadcast, error) {
+	return h.transition(staff.ActionBroadcastCancel, func(s broadcastsService, r *http.Request, id string) (broadcast.Broadcast, error) {
 		return s.Cancel(r.Context(), id)
 	})
 }

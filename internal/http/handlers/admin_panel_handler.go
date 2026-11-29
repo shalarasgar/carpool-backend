@@ -8,14 +8,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/ride"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 )
 
 // AdminPanel serves the read side of the admin panel: the dashboard, account search, and
 // account cards. It is protected by the admin token.
 type AdminPanel struct {
 	Logger  *slog.Logger
-	Service *service.Admin
+	Service adminService
 }
 
 type overviewDTO struct {

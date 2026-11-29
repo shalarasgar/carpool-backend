@@ -11,14 +11,13 @@ import (
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/http/middleware"
 	"github.com/shalarasgar/carpool-backend/internal/ride"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 )
 
 // Trips serves trip publication, search, details, edits, bookings, reviews, and the inbox.
 type Trips struct {
 	Logger   *slog.Logger
-	Trips    *service.Trips
-	Bookings *service.Bookings
+	Trips    tripsService
+	Bookings bookingsService
 }
 
 type stopRequest struct {

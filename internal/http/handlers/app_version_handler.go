@@ -12,7 +12,6 @@ import (
 	"github.com/shalarasgar/carpool-backend/internal/appversion"
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/http/middleware"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 	"github.com/shalarasgar/carpool-backend/internal/staff"
 )
 
@@ -20,7 +19,7 @@ import (
 // and the admin page that sets it.
 type AppVersion struct {
 	Logger  *slog.Logger
-	Service *service.AppVersions
+	Service appVersionsService
 	Audit   AuditRecorder
 }
 

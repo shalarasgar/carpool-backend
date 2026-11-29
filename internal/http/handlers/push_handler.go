@@ -5,13 +5,12 @@ import (
 	"net/http"
 
 	"github.com/shalarasgar/carpool-backend/internal/http/middleware"
-	"github.com/shalarasgar/carpool-backend/internal/service"
 )
 
 // Push serves device registration for push notifications.
 type Push struct {
 	Logger *slog.Logger
-	Tokens *service.PushTokens
+	Tokens pushTokensService
 }
 
 type pushTokenRequest struct {

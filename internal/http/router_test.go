@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shalarasgar/carpool-backend/internal/http/errors"
+	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/service"
 )
 

@@ -108,25 +108,10 @@ func (db *AppDB) ListStaff(ctx context.Context) ([]staff.Member, error) {
 func (db *AppDB) UpdateStaff(ctx context.Context, id string, u staff.Update, now time.Time) (staff.Member, error) {
 	var out staff.Member
 	err := db.inTx(ctx, "update staff", func(tx pgx.Tx) error {
-		// Lock every active admin, so two concurrent demotions cannot both pass the check.
-		rows, err := tx.Query(ctx, `SELECT id::text FROM staff WHERE role = 'admin' AND disabled_at IS NULL FOR UPDATE`)
+		admins, err := lockAdmins(ctx, tx)
 		if err != nil {
-			return dbErr("lock admins", err)
+			return err
 		}
-		admins := map[string]bool{}
-		for rows.Next() {
-			var a string
-			if err := rows.Scan(&a); err != nil {
-				rows.Close()
-				return dbErr("scan admins", err)
-			}
-			admins[a] = true
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return dbErr("lock admins", err)
-		}
-
 		cur, err := scanStaff(tx.QueryRow(ctx, `SELECT `+staffColumns+` FROM staff WHERE id = $1::uuid FOR UPDATE`, id))
 		if err != nil {
 			return staffErr("staff member", err)
@@ -136,29 +121,14 @@ func (db *AppDB) UpdateStaff(ctx context.Context, id string, u staff.Update, now
 		if losesAdmin && len(admins) <= 1 {
 			return staff.ErrLastAdmin
 		}
-
-		name, role, disabledAt := cur.Name, cur.Role, cur.DisabledAt
-		if u.Name != nil {
-			name = *u.Name
-		}
-		if u.Role != nil {
-			role = *u.Role
-		}
-		if u.Disabled != nil {
-			switch {
-			case *u.Disabled && disabledAt == nil:
-				disabledAt = &now
-			case !*u.Disabled:
-				disabledAt = nil
-			}
-		}
+		next := updatedStaff(cur, u, now)
 		out, err = scanStaff(tx.QueryRow(ctx, `
 			UPDATE staff SET name = $2, role = $3, disabled_at = $4 WHERE id = $1::uuid
-			RETURNING `+staffColumns, id, name, string(role), disabledAt))
+			RETURNING `+staffColumns, id, next.Name, string(next.Role), next.DisabledAt))
 		if err != nil {
 			return staffErr("update staff", err)
 		}
-		if disabledAt != nil {
+		if next.DisabledAt != nil {
 			if _, err := tx.Exec(ctx, `DELETE FROM staff_sessions WHERE staff_id = $1::uuid`, id); err != nil {
 				return dbErr("end staff sessions", err)
 			}
@@ -166,6 +136,48 @@ func (db *AppDB) UpdateStaff(ctx context.Context, id string, u staff.Update, now
 		return nil
 	})
 	return out, err
+}
+
+// lockAdmins locks every active admin, so two concurrent demotions cannot both pass the
+// last-admin check, and returns their ids.
+func lockAdmins(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM staff WHERE role = 'admin' AND disabled_at IS NULL FOR UPDATE`)
+	if err != nil {
+		return nil, dbErr("lock admins", err)
+	}
+	defer rows.Close()
+	admins := map[string]bool{}
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, dbErr("scan admins", err)
+		}
+		admins[a] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, dbErr("lock admins", err)
+	}
+	return admins, nil
+}
+
+// updatedStaff is cur with u applied. Disabling keeps the first disable time.
+func updatedStaff(cur staff.Member, u staff.Update, now time.Time) staff.Member {
+	next := cur
+	if u.Name != nil {
+		next.Name = *u.Name
+	}
+	if u.Role != nil {
+		next.Role = *u.Role
+	}
+	if u.Disabled != nil {
+		switch {
+		case *u.Disabled && next.DisabledAt == nil:
+			next.DisabledAt = &now
+		case !*u.Disabled:
+			next.DisabledAt = nil
+		}
+	}
+	return next
 }
 
 // SetStaffPassword replaces the password and ends every session of the account except

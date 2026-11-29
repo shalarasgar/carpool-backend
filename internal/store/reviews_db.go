@@ -13,38 +13,9 @@ import (
 func (db *AppDB) CreateReview(ctx context.Context, in ride.ReviewInput) (string, error) {
 	var id string
 	err := db.inTx(ctx, "create review", func(tx pgx.Tx) error {
-		var tripID, passengerID, driverID, status string
-		err := tx.QueryRow(ctx, `
-			SELECT b.trip_id::text, b.passenger_id::text, t.driver_id::text, b.status::text
-			FROM bookings b JOIN trips t ON t.id = b.trip_id WHERE b.id = $1::uuid
-		`, in.BookingID).Scan(&tripID, &passengerID, &driverID, &status)
-		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
-			return ride.ErrNotFound
-		}
+		tripID, target, err := reviewTarget(ctx, tx, in)
 		if err != nil {
-			return dbErr("review booking", err)
-		}
-		var target string
-		switch in.AuthorID {
-		case passengerID:
-			target = driverID
-		case driverID:
-			target = passengerID
-		default:
-			return ride.ErrNotFound
-		}
-		if ride.BookingStatus(status) != ride.BookingCompleted {
-			return ride.ErrReviewNotAllowed
-		}
-		// A deleted account has no profile to rate.
-		var gone bool
-		if err := tx.QueryRow(ctx, `
-			SELECT deleted_at IS NOT NULL FROM users WHERE id = $1::uuid
-		`, target).Scan(&gone); err != nil {
-			return dbErr("review target", err)
-		}
-		if gone {
-			return ride.ErrReviewNotAllowed
+			return err
 		}
 		err = tx.QueryRow(ctx, `
 			INSERT INTO reviews (trip_id, booking_id, from_user_id, to_user_id, rating, comment)
@@ -71,6 +42,46 @@ func (db *AppDB) CreateReview(ctx context.Context, in ride.ReviewInput) (string,
 		}})
 	})
 	return id, err
+}
+
+// reviewTarget returns the trip and the user the author may rate for the booking: the
+// driver for its passenger and the other way round, once the booking is completed and
+// while the other account exists.
+func reviewTarget(ctx context.Context, tx pgx.Tx, in ride.ReviewInput) (string, string, error) {
+	var tripID, passengerID, driverID, status string
+	err := tx.QueryRow(ctx, `
+		SELECT b.trip_id::text, b.passenger_id::text, t.driver_id::text, b.status::text
+		FROM bookings b JOIN trips t ON t.id = b.trip_id WHERE b.id = $1::uuid
+	`, in.BookingID).Scan(&tripID, &passengerID, &driverID, &status)
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+		return "", "", ride.ErrNotFound
+	}
+	if err != nil {
+		return "", "", dbErr("review booking", err)
+	}
+	var target string
+	switch in.AuthorID {
+	case passengerID:
+		target = driverID
+	case driverID:
+		target = passengerID
+	default:
+		return "", "", ride.ErrNotFound
+	}
+	if ride.BookingStatus(status) != ride.BookingCompleted {
+		return "", "", ride.ErrReviewNotAllowed
+	}
+	// A deleted account has no profile to rate.
+	var gone bool
+	if err := tx.QueryRow(ctx, `
+		SELECT deleted_at IS NOT NULL FROM users WHERE id = $1::uuid
+	`, target).Scan(&gone); err != nil {
+		return "", "", dbErr("review target", err)
+	}
+	if gone {
+		return "", "", ride.ErrReviewNotAllowed
+	}
+	return tripID, target, nil
 }
 
 // UserReviews lists the reviews a user received, newest first.

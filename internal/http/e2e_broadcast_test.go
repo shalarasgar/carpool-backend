@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/shalarasgar/carpool-backend/internal/testdb"
 )
 
 // News broadcasts end to end: an admin writes, tests and launches a broadcast, the
@@ -15,6 +17,13 @@ import (
 func TestBroadcastsEndToEnd(t *testing.T) {
 	userPhone := e2ePhone("6")
 	e := startE2E(t, "", userPhone)
+	// Alone among the broadcast tests, with what earlier runs left due already sent.
+	testdb.LockBroadcasts(t, e.pool)
+	for range 5 {
+		if err := e.broadcasts.Maintain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	user := e.login(userPhone, "device-b")
 	tag := fmt.Sprintf("e2e%06d", rand.IntN(1000000))
 

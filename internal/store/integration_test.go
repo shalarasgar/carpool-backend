@@ -827,8 +827,8 @@ func TestSearchFiltersByTimeAndAmenities(t *testing.T) {
 	ctx := context.Background()
 	driver, _ := mkUser(t, db, "Driver")
 	viewer, _ := mkUser(t, db, "Viewer")
-	// 10:00 in Ashgabat (UTC+5), four days ahead.
-	day := time.Now().UTC().AddDate(0, 0, 4)
+	// 10:00 in Ashgabat (UTC+5) on a random day, so trips of earlier runs rarely share it.
+	day := time.Now().UTC().AddDate(0, 0, 5+rand.IntN(50))
 	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	trip := mkTrip(t, db, driver, tripOpts{departs: day.Add(5 * time.Hour)})
 

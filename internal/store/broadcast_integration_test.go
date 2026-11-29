@@ -10,6 +10,7 @@ import (
 
 	"github.com/shalarasgar/carpool-backend/internal/broadcast"
 	"github.com/shalarasgar/carpool-backend/internal/ride"
+	"github.com/shalarasgar/carpool-backend/internal/testdb"
 )
 
 func newsDraft(a broadcast.Audience) broadcast.Draft {
@@ -64,6 +65,16 @@ func runDue(t *testing.T, db *AppDB, now time.Time) map[string]broadcast.Run {
 	return nil
 }
 
+// broadcastDB is the test database, held by this test alone among the broadcast tests,
+// with the broadcasts earlier runs left due already sent, so they reach no user made here.
+func broadcastDB(t *testing.T) *AppDB {
+	t.Helper()
+	db := integrationDB(t)
+	testdb.LockBroadcasts(t, db.pool)
+	runDue(t, db, time.Now())
+	return db
+}
+
 func setToken(t *testing.T, db *AppDB, userID string, at time.Time) {
 	t.Helper()
 	if err := db.SavePushToken(context.Background(), userID, fmt.Sprintf("tok-%d", rand.Int64()), "android", at); err != nil {
@@ -72,7 +83,7 @@ func setToken(t *testing.T, db *AppDB, userID string, at time.Time) {
 }
 
 func TestBroadcastSegmentsCapAndInbox(t *testing.T) {
-	db := integrationDB(t)
+	db := broadcastDB(t)
 	ctx := context.Background()
 	now := time.Now()
 
@@ -242,7 +253,7 @@ func TestBroadcastSegmentsCapAndInbox(t *testing.T) {
 }
 
 func TestBroadcastWeeklyLateRunIsSkipped(t *testing.T) {
-	db := integrationDB(t)
+	db := broadcastDB(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	user, _ := mkUser(t, db, "Weekly")

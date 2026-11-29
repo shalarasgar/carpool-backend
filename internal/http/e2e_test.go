@@ -26,6 +26,7 @@ import (
 type e2e struct {
 	t          *testing.T
 	srv        *httptest.Server
+	pool       *pgxpool.Pool
 	activity   *service.Activity
 	broadcasts *service.Broadcasts
 }
@@ -69,6 +70,9 @@ const (
 	e2eReviewCode = "482915"
 )
 
+// e2eNoLimit is an IP or device limit no test run reaches.
+const e2eNoLimit = 1_000_000
+
 func e2ePhone(prefix string) string {
 	return fmt.Sprintf("+993%s%07d", prefix, rand.IntN(10000000))
 }
@@ -94,10 +98,12 @@ func startE2E(t *testing.T, reviewPhone string, phones ...string) e2e {
 	for _, p := range phones {
 		testPhones[p] = true
 	}
+	// Every run signs in from 127.0.0.1 and the limits count in the database, so IP and device
+	// limits as low as production's would fail the second or third run within an hour.
 	authCfg := service.AuthConfig{
 		AppName: "carpool", OTPSecret: "e2e-otp-secret-0123456789", JWTSecret: "e2e-jwt-secret-0123456789",
 		Prefixes: []string{"6", "7"}, OTPTTL: 5 * time.Minute, MaxAttempts: 5, PhoneInterval: time.Minute,
-		PhoneDailyMax: 5, IPHourlyMax: 100, DeviceHourlyMax: 100, AccessTTL: 15 * time.Minute,
+		PhoneDailyMax: 5, IPHourlyMax: e2eNoLimit, DeviceHourlyMax: e2eNoLimit, AccessTTL: 15 * time.Minute,
 		RefreshTTL: time.Hour, ReturnDevCode: true, TestPhones: testPhones,
 	}
 	if reviewPhone != "" {
@@ -118,7 +124,7 @@ func startE2E(t *testing.T, reviewPhone string, phones ...string) e2e {
 	})
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
-	return e2e{t: t, srv: srv, activity: activity, broadcasts: broadcasts}
+	return e2e{t: t, srv: srv, pool: pool, activity: activity, broadcasts: broadcasts}
 }
 
 func errCode(body map[string]any) string {

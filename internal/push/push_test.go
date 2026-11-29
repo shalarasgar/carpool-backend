@@ -227,9 +227,10 @@ func TestEveryNotificationTypeHasText(t *testing.T) {
 }
 
 type fakeStore struct {
-	batches [][]ride.PushJob
-	deleted []string
-	pruned  int
+	batches   [][]ride.PushJob
+	deleted   []string
+	pruned    int
+	delivered map[string]int
 }
 
 func (s *fakeStore) ClaimPushes(_ context.Context, _ time.Time, _ int) ([]ride.PushJob, error) {
@@ -251,10 +252,24 @@ func (s *fakeStore) PrunePushTokens(context.Context, time.Time) error {
 	return nil
 }
 
-type fakeSender struct{ sent []string }
+func (s *fakeStore) AddBroadcastDelivered(_ context.Context, counts map[string]int) error {
+	if s.delivered == nil {
+		s.delivered = map[string]int{}
+	}
+	for id, n := range counts {
+		s.delivered[id] += n
+	}
+	return nil
+}
 
-func (s *fakeSender) Send(_ context.Context, token string, _ Message) error {
+type fakeSender struct {
+	sent []string
+	msgs []Message
+}
+
+func (s *fakeSender) Send(_ context.Context, token string, m Message) error {
 	s.sent = append(s.sent, token)
+	s.msgs = append(s.msgs, m)
 	switch token {
 	case "dead":
 		return ErrInvalidToken
@@ -296,5 +311,46 @@ func TestDispatcherDeliversAndCleansUp(t *testing.T) {
 	}
 	if store.pruned != 1 {
 		t.Fatalf("pruned again within the hour")
+	}
+}
+
+func TestBuildNews(t *testing.T) {
+	t.Parallel()
+	j := ride.PushJob{NotificationID: "n1", Type: ride.NoteNews, Title: "Täzelik", Body: "Täze ugurlar",
+		Target: "search", From: &ride.Location{ID: "f"}, To: &ride.Location{ID: "t"}, BroadcastRunID: "r1"}
+	m, ok := Build("Ýolugra", j)
+	if !ok || m.Title != "Täzelik" || m.Body != "Täze ugurlar" || m.Channel != NewsChannel || !m.Normal {
+		t.Fatalf("news message = %+v", m)
+	}
+	if m.Data["type"] != "news" || m.Data["target"] != "search" || m.Data["from_id"] != "f" || m.Data["to_id"] != "t" {
+		t.Fatalf("news data = %v", m.Data)
+	}
+	if _, ok := Build("Ýolugra", ride.PushJob{Type: ride.NoteNews}); ok {
+		t.Fatal("news without a title was built")
+	}
+}
+
+func TestDispatcherCountsDeliveredNews(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC)
+	news := func(id string, tokens ...string) ride.PushJob {
+		return ride.PushJob{NotificationID: id, Type: ride.NoteNews, Title: "T", Body: "B", Target: "inbox",
+			BroadcastRunID: "run", CreatedAt: now, Tokens: tokens}
+	}
+	store := &fakeStore{batches: [][]ride.PushJob{{news("a", "ok", "ok"), news("b", "dead"), news("c", "flaky", "ok")}}}
+	sender := &fakeSender{}
+	d := NewDispatcher(store, sender, Config{Title: "Ýolugra", Batch: 10}, nil)
+	d.now = func() time.Time { return now }
+	if err := d.Maintain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// a and c reached at least one device; b reached none.
+	if store.delivered["run"] != 2 {
+		t.Fatalf("delivered = %v", store.delivered)
+	}
+	for _, m := range sender.msgs {
+		if m.Channel != NewsChannel {
+			t.Fatalf("news sent on channel %q", m.Channel)
+		}
 	}
 }

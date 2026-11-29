@@ -38,8 +38,8 @@ unless stated. Every response carries `X-Request-ID`.
 
 | Method | Path | Body / result |
 | --- | --- | --- |
-| GET | `/v1/me` | Own profile: `id, phone, first_name, last_name, bio, photo_url, locale, rating_avg, rating_count, trips_as_driver, trips_as_passenger, member_since, profile_complete`. |
-| PATCH | `/v1/me` | Any of `first_name, last_name, bio, locale`. Names: 1–50 chars after trimming. |
+| GET | `/v1/me` | Own profile: `id, phone, first_name, last_name, bio, photo_url, locale, rating_avg, rating_count, trips_as_driver, trips_as_passenger, member_since, profile_complete, news_push`. |
+| PATCH | `/v1/me` | Any of `first_name, last_name, bio, locale, news_push`. Names: 1–50 chars after trimming. `news_push: false` stops staff news broadcasts (default `true`); booking and trip notifications are unaffected. |
 | POST | `/v1/me/photo` | Multipart field `photo`, JPEG/PNG/WebP up to 5 MB (content sniffed). |
 | DELETE | `/v1/me/photo` | Removes the photo. |
 | POST | `/v1/me/phone/request-otp` | `{phone, device_id}`. Sends an OTP to the **new** number through the SMS queue. `409 PHONE_TAKEN` if used. |
@@ -197,14 +197,22 @@ created_at, decided_at, cancelled_at, completed_at, passenger{…}, trip?, conta
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/v1/me/notifications?before=RFC3339&limit=` | `type, trip_id, booking_id, actor{…}, from, to, departs_at, read, created_at`. |
+| GET | `/v1/me/notifications?before=RFC3339&limit=` | `type, trip_id, booking_id, actor{…}, from, to, departs_at, read, created_at`; news rows add `title, body, target`. |
 | GET | `/v1/me/notifications/unread-count` | `{unread}`. |
 | POST | `/v1/me/notifications/read` | `{ids: []}`; empty marks all. |
 
 Types: `booking_requested, booking_approved, booking_rejected, booking_cancelled_by_passenger,
 booking_cancelled_by_driver, booking_expired, trip_cancelled, trip_updated, trip_reminder,
-trip_completed, review_received`. Clients render the text from the type; no phone numbers or
+trip_completed, review_received, news`. Clients render the text from the type; no phone numbers or
 codes are stored.
+
+`news` is a staff broadcast (see Admin: news broadcasts). It is the one type whose text comes
+from the server: `title` and `body` are in the user's `locale`, falling back to Turkmen.
+`target` is the screen to open on tap: `inbox` (the notification list), `search` (trip search,
+prefilled with `from`/`to` when they are set) or `publish` (the trip form). Its push has data
+`{notification_id, type: "news", target, from_id?, to_id?}`, normal FCM priority, and the
+Android channel `yolugra_news`; every other push uses `yolugra_default`. Clients that do not
+know a type should show it with a generic title and open the notification list.
 
 ## Media
 
@@ -219,7 +227,7 @@ the audit log names it `ADMIN_TOKEN`. Anything else gets `401 UNAUTHORIZED`.
 
 Two roles. **admin** can do everything. **moderator** gets the overview, reports (list, resolve),
 users (search, card, tabs, block, unblock) and analytics; account deletion, SMS gateways, staff
-management and the audit log answer `403 FORBIDDEN`.
+management, the audit log, news broadcasts and the app update policy answer `403 FORBIDDEN`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -231,7 +239,7 @@ management and the audit log answer `403 FORBIDDEN`.
 | POST | `/admin/v1/staff` | Admin. `{login, name, role, password}` → `201` staff. `login`: 3–32 of `a–z 0–9 . _ -`, starting with a letter or digit, stored lowercase; `name` 1–80 characters; `role` `admin|moderator`; `password` 10–72 bytes. `422 VALIDATION_ERROR` with `field`, `409 LOGIN_TAKEN`. |
 | PATCH | `/admin/v1/staff/{id}` | Admin. `{name?, role?, disabled?}` → staff. Disabling ends the account's sessions. `409 SELF_CHANGE` for one's own role or `disabled`; `409 LAST_ADMIN` when no active admin would remain. |
 | POST | `/admin/v1/staff/{id}/password` | Admin. `{password}` → `204`. Sets a new password and ends every session of that account. |
-| GET | `/admin/v1/audit?staff_id=&user_id=&action=&page=&limit=` | Admin. The audit log, newest first: `{items: [{id, staff_id?, staff_name, action, target_user_id?, target?, note?, created_at}], has_more}`. `user_id` filters entries about one app account. Actions: `staff.login`, `staff.create`, `staff.role`, `staff.disable`, `staff.enable`, `staff.update` (rename), `staff.password_reset`, `staff.password_change`, `report.resolve` (target: report id), `user.block`, `user.unblock`, `user.delete` (note: masked phone), `gateway.create`, `gateway.revoke`. |
+| GET | `/admin/v1/audit?staff_id=&user_id=&action=&page=&limit=` | Admin. The audit log, newest first: `{items: [{id, staff_id?, staff_name, action, target_user_id?, target?, note?, created_at}], has_more}`. `user_id` filters entries about one app account. Actions: `staff.login`, `staff.create`, `staff.role`, `staff.disable`, `staff.enable`, `staff.update` (rename), `staff.password_reset`, `staff.password_change`, `report.resolve` (target: report id), `user.block`, `user.unblock`, `user.delete` (note: masked phone), `gateway.create`, `gateway.revoke`, `broadcast.create`, `broadcast.update`, `broadcast.launch`, `broadcast.pause`, `broadcast.resume`, `broadcast.cancel`, `broadcast.delete` (target: broadcast id, note: Turkmen title), `broadcast.test` (note: masked phone), `app_version.update` (target: platform, note: old and new builds). |
 
 Staff object: `{id, login, name, role, created_at, last_login_at, disabled, disabled_at?}`.
 Passwords are stored as bcrypt hashes and session tokens as SHA-256; neither is ever returned or
@@ -278,6 +286,80 @@ open.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/admin/v1/analytics/activity?days=` | `days` 1–90 (default 28, `422` otherwise), today included. Returns `{timezone, from, to, tracking_since, days, hours, heatmap, peaks}`. `from` is local midnight of the first day, `to` now. `tracking_since` is the first counted hour (`null` before anyone was counted). `days`: `[{day: "YYYY-MM-DD", users}]`, every day from the first counted one in the period to today, zeros included. `hours`: the last 48 hours up to the current one, `[{hour_start, users}]`, zeros included. `heatmap`: 168 slots `{weekday (1 = Monday … 7 = Sunday), hour (0–23), avg, max}`: the mean distinct users of that hour of the week over the period (from `tracking_since` if later; quiet hours count as zero; the running hour is left out) and the busiest single one. `peaks`: up to five slots with the highest `avg`, busiest first. |
+
+## App updates
+
+The app reports itself on every request with `X-App-Platform` (`android` | `ios`) and
+`X-App-Build` (the store build number: Android `versionCode`, the number after `+` in
+`pubspec.yaml`). Staff set per platform a `min_build` and a `latest_build` (0 disables either).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/v1/app/version?platform=&build=` | No session. `{platform, build, latest_build, min_build, update, store_url, message}`. `update`: `required` when `build < min_build`, `optional` when `build < latest_build`, else `none` (also for a missing or zero `build`). `message` is staff text in the `Accept-Language`, falling back to Turkmen; empty means the app shows its own text. `422` for an unknown platform. Cacheable for 60 s. |
+
+Every `/v1` request (except this check) from a build below `min_build` gets
+`426 UPDATE_REQUIRED` with `details: {store_url, min_build}`, so a build that skipped the check
+still stops. Requests without the headers pass: builds released before the check cannot be
+forced. The policy is cached for 30 s per server instance; a change made through the panel
+applies at once on the instance that saved it.
+
+## Admin: app updates
+
+Admin role only.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/admin/v1/app-versions` | `{items: [{platform, latest_build, min_build, store_url, message_tk, message_ru, message_en, updated_at, updated_by}]}`. |
+| PUT | `/admin/v1/app-versions/{platform}` | `{latest_build, min_build, store_url, message_tk?, message_ru?, message_en?}` → policy. Builds 0–1 000 000 000, `min_build ≤ latest_build` (`422 min_build above_latest`), `store_url` empty or `https://…` (≤ 500), messages ≤ 300 characters. `404` for an unknown platform. Raise `min_build` only after that build is live in the store for everyone, or those users are locked out. |
+
+## Admin: news broadcasts
+
+Admin role only. A broadcast is a push with an inbox entry that the server sends to a segment
+of users, once or weekly. Each run writes one `news` notification per recipient in the same
+transaction as the run record, and the push outbox delivers it after booking and trip pushes.
+Error codes: `422 VALIDATION_ERROR` (with `field`, `details.reason`), `404 NOT_FOUND`,
+`409 BROADCAST_STATE` (the status does not allow the action), `404 USER_NOT_FOUND` (test send).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/admin/v1/locations` | `{items: [location]}`, as `GET /v1/locations`, for the city and route pickers. |
+| GET | `/admin/v1/broadcasts?status=&page=&limit=` | Newest first, `{items, has_more}`. `status` optional. |
+| POST | `/admin/v1/broadcasts` | Body below → `201` broadcast with status `draft`. Nothing is sent before launch. |
+| POST | `/admin/v1/broadcasts/audience` | `{segment, location_id?, inactive_days?}` → `{recipients, with_push, limited}`: who a run would reach now, how many of them have a device to push to, and how many match but are held back by the frequency cap. |
+| GET | `/admin/v1/broadcasts/{id}` | Broadcast. |
+| PUT | `/admin/v1/broadcasts/{id}` | Body below → broadcast. Draft, scheduled or paused only (`409` otherwise). A scheduled broadcast is rescheduled from now, with the launch checks. |
+| DELETE | `/admin/v1/broadcasts/{id}` | Drafts only → `204`, with their test sends. |
+| POST | `/admin/v1/broadcasts/{id}/launch` | Draft → `scheduled`. `422` on `send_at` (reason `past`) for a one-off time already gone, on `ends_at` (`past`) for a weekly schedule with no run left. |
+| POST | `/admin/v1/broadcasts/{id}/pause` | Scheduled → `paused`. Runs that pass while paused are never sent. |
+| POST | `/admin/v1/broadcasts/{id}/resume` | Paused → `scheduled` from now. A one-off whose time passed is sent at once; a weekly schedule past `ends_at` becomes `finished`. |
+| POST | `/admin/v1/broadcasts/{id}/cancel` | Draft, scheduled or paused → `cancelled`. |
+| POST | `/admin/v1/broadcasts/{id}/test` | `{phone}` → `201` run. Puts the current texts into that account's inbox (and pushes them), whatever the segment, schedule, frequency cap or the user's `news_push`. Any status. |
+| GET | `/admin/v1/broadcasts/{id}/runs?page=&limit=` | Runs, newest first, test sends included. |
+
+Body of create and update:
+
+| Field | Notes |
+| --- | --- |
+| `title_tk`, `body_tk` | Required. Title ≤ 60, text ≤ 200 characters after trimming. |
+| `title_ru`, `body_ru`, `title_en`, `body_en` | Optional, but title and text of a language come together. A user whose language has no text gets Turkmen. |
+| `segment` | `all`, `drivers` (published at least one trip), `passengers` (requested at least one booking), `never_travelled` (neither), `city` (drove a trip that starts or ends in `location_id`, or booked a segment that does; a welayat includes its cities and etraps), `inactive` (has a push token and no device opened the app for `inactive_days`, 1–365; tokens are refreshed on every app start and pruned after `PUSH_TOKEN_TTL`, 60 days by default, so longer periods find nobody). Deleted, blocked and opted-out accounts never receive news. |
+| `target` | `inbox` (default), `search`, `publish`. `target_from_id`, `target_to_id`: optional route for `search`, ignored otherwise. |
+| `repeat_days` | ISO weekdays, `1` Monday … `7` Sunday. Empty or absent: a one-off. |
+| `send_at` | One-off only: RFC 3339 time, or `null` to send as soon as it is launched. |
+| `time_of_day` | Weekly only: `"HH:MM"` in `APP_TIMEZONE`. |
+| `ends_at` | Weekly only, optional: no run after this time. |
+| `send_late` | Default `true`. When a run starts more than one hour late (the server was down), `true` sends it anyway and `false` records it as `skipped`. Either way, weekly occurrences that passed during the outage fold into that one run (`skipped_runs`); a schedule never sends twice to catch up. |
+
+Broadcast object: the body fields plus `id, status (draft|scheduled|paused|finished|cancelled),
+next_run_at, created_by_name, created_at, updated_at, last_run` (the newest non-test run or
+`null`). Run object: `{id, status (sent|skipped|test), scheduled_for, ran_at, skipped_runs,
+recipients, delivered, viewed, tested_by?}`. `recipients` got the inbox row; `delivered` is how
+many FCM accepted on at least one device; `viewed` how many opened their notification list
+since. A run copies the texts it sent, so later edits do not change history.
+
+**Frequency cap.** A user gets at most one news run per 72 hours, whatever broadcasts overlap;
+the rest of their runs skip them (`limited` in the audience count). Test sends do not count.
+The scheduler checks for due broadcasts every 30 seconds.
 
 ## App-store review login
 

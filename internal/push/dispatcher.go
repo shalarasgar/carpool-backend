@@ -14,6 +14,8 @@ type Store interface {
 	ClaimPushes(ctx context.Context, now time.Time, limit int) ([]ride.PushJob, error)
 	DeletePushTokens(ctx context.Context, tokens []string) error
 	PrunePushTokens(ctx context.Context, before time.Time) error
+	// AddBroadcastDelivered adds, per broadcast run, the news pushes FCM accepted.
+	AddBroadcastDelivered(ctx context.Context, counts map[string]int) error
 }
 
 // Sender delivers one message to one device token.
@@ -73,10 +75,18 @@ func (d *Dispatcher) Maintain(ctx context.Context) error {
 			return err
 		}
 		var dead []string
+		delivered := map[string]int{}
 		for _, j := range jobs {
-			dead = append(dead, d.deliver(ctx, now, j)...)
+			gone, ok := d.deliver(ctx, now, j)
+			dead = append(dead, gone...)
+			if ok && j.BroadcastRunID != "" {
+				delivered[j.BroadcastRunID]++
+			}
 		}
 		if err := d.store.DeletePushTokens(ctx, dead); err != nil {
+			return err
+		}
+		if err := d.store.AddBroadcastDelivered(ctx, delivered); err != nil {
 			return err
 		}
 		if len(jobs) < d.cfg.Batch || ctx.Err() != nil {
@@ -87,20 +97,23 @@ func (d *Dispatcher) Maintain(ctx context.Context) error {
 	return nil
 }
 
-// deliver sends j to each of its tokens and returns the tokens FCM rejected for good.
-func (d *Dispatcher) deliver(ctx context.Context, now time.Time, j ride.PushJob) []string {
+// deliver sends j to each of its tokens. It returns the tokens FCM rejected for good,
+// and whether FCM accepted the push for at least one device.
+func (d *Dispatcher) deliver(ctx context.Context, now time.Time, j ride.PushJob) ([]string, bool) {
 	if len(j.Tokens) == 0 || (d.cfg.MaxAge > 0 && now.Sub(j.CreatedAt) > d.cfg.MaxAge) {
-		return nil
+		return nil, false
 	}
 	msg, ok := Build(d.cfg.Title, j)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	var dead []string
+	sent := false
 	for _, token := range j.Tokens {
 		err := d.sender.Send(ctx, token, msg)
 		switch {
 		case err == nil:
+			sent = true
 		case errors.Is(err, ErrInvalidToken):
 			dead = append(dead, token)
 		default:
@@ -108,5 +121,5 @@ func (d *Dispatcher) deliver(ctx context.Context, now time.Time, j ride.PushJob)
 			d.logger.Warn("push failed", "notification_id", j.NotificationID, "type", string(j.Type), "err", err)
 		}
 	}
-	return dead
+	return dead, sent
 }

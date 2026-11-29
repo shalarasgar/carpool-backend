@@ -29,6 +29,7 @@ type patchMeRequest struct {
 	LastName  *string `json:"last_name"`
 	Bio       *string `json:"bio"`
 	Locale    *string `json:"locale"`
+	NewsPush  *bool   `json:"news_push"`
 }
 
 // Get returns GET /v1/me.

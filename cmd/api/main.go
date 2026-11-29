@@ -112,6 +112,10 @@ func run() error {
 	staffSvc := service.NewStaff(appDB, logger.With("component", "staff"))
 	go jobs.NewReaper(staffSvc, time.Hour, logger.With("job", "staff_sessions")).Run(ctx)
 
+	// News broadcasts are written into inboxes on schedule; push, when enabled, delivers them.
+	broadcastSvc := service.NewBroadcasts(appDB, appLoc, cfg.MobilePrefixes(), logger.With("component", "broadcasts"))
+	go jobs.NewReaper(broadcastSvc, 30*time.Second, logger.With("job", "broadcasts")).Run(ctx)
+
 	if cfg.PushEnabled() {
 		fcm, err := push.LoadFCM(cfg.FCMCredentialsFile)
 		if err != nil {
@@ -129,26 +133,28 @@ func run() error {
 	}
 
 	router := server.NewRouter(server.Deps{
-		Logger:     logger,
-		Health:     service.NewHealth(store.NewReadiness(pool), logger),
-		Auth:       authSvc,
-		Gateway:    gatewaySvc,
-		AdminToken: cfg.AdminToken,
-		DevMode:    cfg.DevMode,
-		TrustProxy: cfg.TrustProxy,
-		JWTSecret:  cfg.JWTSecret,
-		Users:      appDB,
-		Profiles:   service.NewProfiles(appDB, media.Disk{Dir: cfg.MediaDir}, authSvc, logger),
-		Trips:      tripSvc,
-		Bookings:   service.NewBookings(appDB),
-		PushTokens: service.NewPushTokens(appDB),
-		Moderation: service.NewModeration(appDB),
-		Admin:      service.NewAdmin(appDB, appLoc),
-		Analytics:  service.NewAnalytics(appDB, appLoc),
-		Staff:      staffSvc,
-		Activity:   activitySvc,
-		Limiter:    &middleware.WindowLimiter{Max: cfg.APIRatePerMin, Window: time.Minute},
-		MediaDir:   cfg.MediaDir,
+		Logger:      logger,
+		Health:      service.NewHealth(store.NewReadiness(pool), logger),
+		Auth:        authSvc,
+		Gateway:     gatewaySvc,
+		AdminToken:  cfg.AdminToken,
+		DevMode:     cfg.DevMode,
+		TrustProxy:  cfg.TrustProxy,
+		JWTSecret:   cfg.JWTSecret,
+		Users:       appDB,
+		Profiles:    service.NewProfiles(appDB, media.Disk{Dir: cfg.MediaDir}, authSvc, logger),
+		Trips:       tripSvc,
+		Bookings:    service.NewBookings(appDB),
+		PushTokens:  service.NewPushTokens(appDB),
+		Moderation:  service.NewModeration(appDB),
+		Admin:       service.NewAdmin(appDB, appLoc),
+		Analytics:   service.NewAnalytics(appDB, appLoc),
+		Broadcasts:  broadcastSvc,
+		AppVersions: service.NewAppVersions(appDB, logger.With("component", "app_versions")),
+		Staff:       staffSvc,
+		Activity:    activitySvc,
+		Limiter:     &middleware.WindowLimiter{Max: cfg.APIRatePerMin, Window: time.Minute},
+		MediaDir:    cfg.MediaDir,
 	})
 
 	srv := &http.Server{

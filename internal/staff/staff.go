@@ -133,6 +133,16 @@ const (
 	ActionStaffDisable    = "staff.disable"
 	ActionStaffEnable     = "staff.enable"
 	ActionStaffRoleChange = "staff.role"
+	ActionBroadcastCreate = "broadcast.create"
+	ActionBroadcastUpdate = "broadcast.update"
+	ActionBroadcastLaunch = "broadcast.launch"
+	ActionBroadcastPause  = "broadcast.pause"
+	ActionBroadcastResume = "broadcast.resume"
+	ActionBroadcastCancel = "broadcast.cancel"
+	ActionBroadcastDelete = "broadcast.delete"
+	ActionBroadcastTest   = "broadcast.test"
+	// ActionAppVersionUpdate changes the app update policy (target: platform).
+	ActionAppVersionUpdate = "app_version.update"
 )
 
 // Entry is one line of the audit log.

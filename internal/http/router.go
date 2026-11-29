@@ -37,6 +37,11 @@ type Deps struct {
 	Moderation *service.Moderation
 	// Admin mounts the admin panel's dashboard and account pages. Nil leaves them out.
 	Admin *service.Admin
+	// AppVersions mounts the public update check, the 426 gate for builds that must
+	// update, and its admin page (admin role). Nil leaves all three out.
+	AppVersions *service.AppVersions
+	// Broadcasts mounts the admin news broadcasts (admin role). Nil leaves them out.
+	Broadcasts *service.Broadcasts
 	// Analytics mounts the admin activity report. Nil leaves it out.
 	Analytics *service.Analytics
 	// Staff mounts panel sign-in, staff accounts and the audit log, and admits staff
@@ -64,6 +69,9 @@ func NewRouter(deps Deps) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger(logger))
 	r.Use(middleware.Recover(logger))
+	if deps.AppVersions != nil {
+		r.Use(middleware.AppVersionGate(deps.AppVersions))
+	}
 
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		httperr.Write(w, http.StatusNotFound, "NOT_FOUND", "Resource not found")
@@ -71,6 +79,12 @@ func NewRouter(deps Deps) http.Handler {
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
 		httperr.Write(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Method not allowed")
 	})
+
+	if deps.AppVersions != nil {
+		// No session: the app asks before sign-in, and a blocked build must still get the answer.
+		av := handlers.AppVersion{Logger: logger, Service: deps.AppVersions}
+		r.Get("/v1/app/version", av.Check)
+	}
 
 	health := handlers.Health{Logger: logger, Checker: deps.Health}
 	r.Get("/healthz", health.Live)
@@ -93,7 +107,8 @@ func NewRouter(deps Deps) http.Handler {
 			r.Post("/heartbeat", gw.Heartbeat)
 		})
 	}
-	if deps.Gateway != nil || deps.Moderation != nil || deps.Admin != nil || deps.Analytics != nil || deps.Staff != nil {
+	if deps.Gateway != nil || deps.Moderation != nil || deps.Admin != nil || deps.Analytics != nil || deps.Staff != nil ||
+		deps.Broadcasts != nil || deps.AppVersions != nil {
 		r.Route("/admin/v1", func(r chi.Router) {
 			// Interfaces stay nil (not typed nil) when there is no staff service.
 			var sessions middleware.StaffAuthenticator
@@ -120,7 +135,8 @@ func NewRouter(deps Deps) http.Handler {
 }
 
 // mountAdmin registers the panel routes. Moderators get the read pages, reports and
-// bans; account deletion, gateways, staff and the audit log need the admin role.
+// bans; account deletion, gateways, staff, the audit log, broadcasts and the app update
+// policy need the admin role.
 func mountAdmin(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.AuditRecorder) {
 	if deps.Staff != nil {
 		h := handlers.StaffHandler{Logger: logger, Service: deps.Staff}
@@ -168,6 +184,27 @@ func mountAdmin(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.Audit
 			r.Patch("/staff/{id}", h.Update)
 			r.Post("/staff/{id}/password", h.ResetPassword)
 			r.Get("/audit", h.Audit)
+		}
+		if deps.AppVersions != nil {
+			av := handlers.AppVersion{Logger: logger, Service: deps.AppVersions, Audit: rec}
+			r.Get("/app-versions", av.List)
+			r.Put("/app-versions/{platform}", av.Save)
+		}
+		if deps.Broadcasts != nil {
+			b := handlers.AdminBroadcasts{Logger: logger, Service: deps.Broadcasts, Audit: rec}
+			r.Get("/locations", b.Locations)
+			r.Get("/broadcasts", b.List)
+			r.Post("/broadcasts", b.Create)
+			r.Post("/broadcasts/audience", b.Audience)
+			r.Get("/broadcasts/{id}", b.Get)
+			r.Put("/broadcasts/{id}", b.Update)
+			r.Delete("/broadcasts/{id}", b.Delete)
+			r.Post("/broadcasts/{id}/launch", b.Launch())
+			r.Post("/broadcasts/{id}/pause", b.Pause())
+			r.Post("/broadcasts/{id}/resume", b.Resume())
+			r.Post("/broadcasts/{id}/cancel", b.Cancel())
+			r.Post("/broadcasts/{id}/test", b.Test)
+			r.Get("/broadcasts/{id}/runs", b.Runs)
 		}
 	})
 }

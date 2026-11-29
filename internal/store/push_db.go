@@ -50,31 +50,33 @@ func (db *AppDB) PrunePushTokens(ctx context.Context, before time.Time) error {
 	return nil
 }
 
-// ClaimPushes marks up to limit unsent inbox rows as pushed and returns them. Claiming
-// before sending gives at-most-once delivery: a push lost to a crash is not repeated,
-// and the inbox still shows the notification.
+// ClaimPushes marks up to limit unsent inbox rows as pushed and returns them, booking
+// and trip rows before news. Claiming before sending gives at-most-once delivery: a
+// push lost to a crash is not repeated, and the inbox still shows the notification.
 func (db *AppDB) ClaimPushes(ctx context.Context, now time.Time, limit int) ([]ride.PushJob, error) {
 	rows, err := db.pool.Query(ctx, `
 		WITH claimed AS (
 			UPDATE notifications SET pushed_at = $1
 			WHERE id IN (
 				SELECT id FROM notifications WHERE pushed_at IS NULL
-				ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED)
-			RETURNING id, user_id, type, trip_id, booking_id, actor_id, created_at
+				ORDER BY (type = 'news'), created_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+			RETURNING id, user_id, type, trip_id, booking_id, actor_id, broadcast_run_id, created_at
 		)
 		SELECT c.id::text, c.type, COALESCE(c.trip_id::text, ''), COALESCE(c.booking_id::text, ''), c.created_at,
 		       u.locale,
 		       fl.id::text, fl.name_tk, fl.name_ru, fl.name_en,
 		       tl.id::text, tl.name_tk, tl.name_ru, tl.name_en,
 		       a.id::text, a.first_name, a.last_name,
-		       ARRAY(SELECT p.token FROM push_tokens p WHERE p.user_id = c.user_id ORDER BY p.updated_at DESC)
+		       ARRAY(SELECT p.token FROM push_tokens p WHERE p.user_id = c.user_id ORDER BY p.updated_at DESC),
+		       `+newsText("u.locale")+`, COALESCE(c.broadcast_run_id::text, '')
 		FROM claimed c
 		JOIN users u ON u.id = c.user_id
 		LEFT JOIN trips t ON t.id = c.trip_id
-		LEFT JOIN locations fl ON fl.id = t.from_location_id
-		LEFT JOIN locations tl ON tl.id = t.to_location_id
+		LEFT JOIN broadcast_runs r ON r.id = c.broadcast_run_id
+		LEFT JOIN locations fl ON fl.id = COALESCE(t.from_location_id, r.target_from_id)
+		LEFT JOIN locations tl ON tl.id = COALESCE(t.to_location_id, r.target_to_id)
 		LEFT JOIN users a ON a.id = c.actor_id
-		ORDER BY c.created_at
+		ORDER BY (c.type = 'news'), c.created_at
 	`, now, limit)
 	if err != nil {
 		return nil, dbErr("claim pushes", err)
@@ -86,7 +88,8 @@ func (db *AppDB) ClaimPushes(ctx context.Context, now time.Time, limit int) ([]r
 		var typ string
 		var flID, flTK, flRU, flEN, tlID, tlTK, tlRU, tlEN, aID, aFirst, aLast *string
 		if err := rows.Scan(&j.NotificationID, &typ, &j.TripID, &j.BookingID, &j.CreatedAt, &j.Locale,
-			&flID, &flTK, &flRU, &flEN, &tlID, &tlTK, &tlRU, &tlEN, &aID, &aFirst, &aLast, &j.Tokens); err != nil {
+			&flID, &flTK, &flRU, &flEN, &tlID, &tlTK, &tlRU, &tlEN, &aID, &aFirst, &aLast, &j.Tokens,
+			&j.Title, &j.Body, &j.Target, &j.BroadcastRunID); err != nil {
 			return nil, dbErr("scan push", err)
 		}
 		j.Type = ride.NotificationType(typ)

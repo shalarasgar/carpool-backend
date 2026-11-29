@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -56,6 +57,20 @@ func notifyPassengers(ctx context.Context, tx pgx.Tx, tripID string, typ ride.No
 	return insertEvents(ctx, tx, events)
 }
 
+// newsText selects the title, body and target of a news row (run r) in the language of
+// localeExpr, falling back to Turkmen as a pair like broadcast.Texts.For. Other rows
+// get empty strings.
+func newsText(localeExpr string) string {
+	return strings.NewReplacer("{l}", localeExpr).Replace(`
+		CASE WHEN {l} = 'ru' AND r.title_ru <> '' THEN r.title_ru
+		     WHEN {l} = 'en' AND r.title_en <> '' THEN r.title_en
+		     ELSE COALESCE(r.title_tk, '') END,
+		CASE WHEN {l} = 'ru' AND r.title_ru <> '' THEN r.body_ru
+		     WHEN {l} = 'en' AND r.title_en <> '' THEN r.body_en
+		     ELSE COALESCE(r.body_tk, '') END,
+		COALESCE(r.target, '')`)
+}
+
 // Notifications lists a user's inbox, newest first. before pages backwards in time.
 func (db *AppDB) Notifications(ctx context.Context, userID string, before *time.Time, limit int) ([]ride.Notification, bool, error) {
 	rows, err := db.pool.Query(ctx, `
@@ -63,11 +78,14 @@ func (db *AppDB) Notifications(ctx context.Context, userID string, before *time.
 		       t.departs_at,
 		       fl.id::text, fl.name_tk, fl.name_ru, fl.name_en,
 		       tl.id::text, tl.name_tk, tl.name_ru, tl.name_en,
-		       a.id::text, a.first_name, a.last_name, a.photo_url, a.deleted_at IS NOT NULL
+		       a.id::text, a.first_name, a.last_name, a.photo_url, a.deleted_at IS NOT NULL,
+		       `+newsText("me.locale")+`
 		FROM notifications n
+		JOIN users me ON me.id = n.user_id
 		LEFT JOIN trips t ON t.id = n.trip_id
-		LEFT JOIN locations fl ON fl.id = t.from_location_id
-		LEFT JOIN locations tl ON tl.id = t.to_location_id
+		LEFT JOIN broadcast_runs r ON r.id = n.broadcast_run_id
+		LEFT JOIN locations fl ON fl.id = COALESCE(t.from_location_id, r.target_from_id)
+		LEFT JOIN locations tl ON tl.id = COALESCE(t.to_location_id, r.target_to_id)
 		LEFT JOIN users a ON a.id = n.actor_id
 		WHERE n.user_id = $1::uuid AND ($2::timestamptz IS NULL OR n.created_at < $2)
 		ORDER BY n.created_at DESC
@@ -84,7 +102,8 @@ func (db *AppDB) Notifications(ctx context.Context, userID string, before *time.
 		var flID, flTK, flRU, flEN, tlID, tlTK, tlRU, tlEN, aID, aFirst, aLast, aPhoto *string
 		var aDeleted *bool
 		if err := rows.Scan(&n.ID, &typ, &n.TripID, &n.BookingID, &n.ReadAt, &n.CreatedAt, &n.DepartsAt,
-			&flID, &flTK, &flRU, &flEN, &tlID, &tlTK, &tlRU, &tlEN, &aID, &aFirst, &aLast, &aPhoto, &aDeleted); err != nil {
+			&flID, &flTK, &flRU, &flEN, &tlID, &tlTK, &tlRU, &tlEN, &aID, &aFirst, &aLast, &aPhoto, &aDeleted,
+			&n.Title, &n.Body, &n.Target); err != nil {
 			return nil, false, dbErr("scan notification", err)
 		}
 		n.Type = ride.NotificationType(typ)

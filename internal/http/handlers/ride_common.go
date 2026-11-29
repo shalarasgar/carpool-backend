@@ -159,6 +159,8 @@ type profileDTO struct {
 	TripsAsPassenger int       `json:"trips_as_passenger"`
 	MemberSince      time.Time `json:"member_since"`
 	ProfileComplete  bool      `json:"profile_complete"`
+	// NewsPush is shown to the owner only.
+	NewsPush *bool `json:"news_push,omitempty"`
 }
 
 func toProfile(p ride.Profile, own bool) profileDTO {
@@ -166,7 +168,8 @@ func toProfile(p ride.Profile, own bool) profileDTO {
 		RatingAvg: p.RatingAvg, RatingCount: p.RatingCount, TripsAsDriver: p.TripsAsDriver,
 		TripsAsPassenger: p.TripsAsPassenger, MemberSince: p.CreatedAt, ProfileComplete: p.Complete()}
 	if own {
-		d.Phone, d.Locale = p.Phone, p.Locale
+		news := p.NewsPush
+		d.Phone, d.Locale, d.NewsPush = p.Phone, p.Locale, &news
 	}
 	return d
 }
@@ -339,11 +342,17 @@ type notificationDTO struct {
 	DepartsAt *time.Time      `json:"departs_at,omitempty"`
 	Read      bool            `json:"read"`
 	CreatedAt time.Time       `json:"created_at"`
+	// News only: the text in the caller's language and the screen to open
+	// (inbox, search, publish). From and To are then the route search opens with.
+	Title  string `json:"title,omitempty"`
+	Body   string `json:"body,omitempty"`
+	Target string `json:"target,omitempty"`
 }
 
 func toNotification(n ride.Notification) notificationDTO {
 	d := notificationDTO{ID: n.ID, Type: string(n.Type), TripID: n.TripID, BookingID: n.BookingID,
-		DepartsAt: n.DepartsAt, Read: n.ReadAt != nil, CreatedAt: n.CreatedAt}
+		DepartsAt: n.DepartsAt, Read: n.ReadAt != nil, CreatedAt: n.CreatedAt,
+		Title: n.Title, Body: n.Body, Target: n.Target}
 	if n.Actor != nil {
 		a := toSummary(*n.Actor)
 		d.Actor = &a

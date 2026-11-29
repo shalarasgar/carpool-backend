@@ -20,6 +20,8 @@ type Profile struct {
 	TripsAsDriver    int
 	TripsAsPassenger int
 	CreatedAt        time.Time
+	// NewsPush is the owner's choice to receive staff news broadcasts.
+	NewsPush bool
 }
 
 // Complete reports whether the mandatory profile fields are set.
@@ -31,6 +33,7 @@ type ProfilePatch struct {
 	LastName  *string
 	Bio       *string
 	Locale    *string
+	NewsPush  *bool
 }
 
 // Normalize trims the patch and validates it.
@@ -534,6 +537,9 @@ const (
 	NoteTripReminder      NotificationType = "trip_reminder"
 	NoteTripCompleted     NotificationType = "trip_completed"
 	NoteReviewReceived    NotificationType = "review_received"
+	// NoteNews is a staff broadcast. Unlike the other types its text comes from the
+	// server (Title, Body), in the user's language.
+	NoteNews NotificationType = "news"
 )
 
 // Notification is an inbox row. It carries references, never phone numbers or codes.
@@ -546,10 +552,15 @@ type Notification struct {
 	Actor     *UserSummary
 	ReadAt    *time.Time
 	CreatedAt time.Time
-	// Route is a short "first stop -> last stop" summary for rendering.
+	// Route is a short "first stop -> last stop" summary for rendering. For news it is
+	// the route trip search opens with, if any.
 	From      *Location
 	To        *Location
 	DepartsAt *time.Time
+	// Title, Body and Target are set for news only. Target names the screen to open.
+	Title  string
+	Body   string
+	Target string
 }
 
 // Event is one notification to deliver. DedupeKey makes delivery idempotent per user.
@@ -575,4 +586,10 @@ type PushJob struct {
 	To             *Location
 	Actor          *UserSummary
 	Tokens         []string
+	// News fields: the text in the recipient's language, the screen to open, and the
+	// run whose delivery count the push adds to.
+	Title          string
+	Body           string
+	Target         string
+	BroadcastRunID string
 }

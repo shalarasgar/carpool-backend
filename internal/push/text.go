@@ -90,8 +90,12 @@ func placeName(l *ride.Location, i int) string {
 	return l.NameTK
 }
 
-// Build returns the push for j, or false for a type that has no text.
+// Build returns the push for j, or false for a type that has no text. News carries its
+// own title and text, already in the recipient's language.
 func Build(title string, j ride.PushJob) (Message, bool) {
+	if j.Type == ride.NoteNews {
+		return buildNews(j)
+	}
 	tmpl, ok := texts[j.Type]
 	if !ok {
 		return Message{}, false
@@ -116,4 +120,18 @@ func Build(title string, j ride.PushJob) (Message, bool) {
 		data["booking_id"] = j.BookingID
 	}
 	return Message{Title: title, Body: strings.Join(strings.Fields(body), " "), Data: data}, true
+}
+
+func buildNews(j ride.PushJob) (Message, bool) {
+	if j.Title == "" {
+		return Message{}, false
+	}
+	data := map[string]string{"notification_id": j.NotificationID, "type": string(j.Type), "target": j.Target}
+	if j.From != nil {
+		data["from_id"] = j.From.ID
+	}
+	if j.To != nil {
+		data["to_id"] = j.To.ID
+	}
+	return Message{Title: j.Title, Body: j.Body, Data: data, Channel: NewsChannel, Normal: true}, true
 }

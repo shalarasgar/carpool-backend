@@ -13,6 +13,8 @@ PostgreSQL 16. UUID keys, `timestamptz` everywhere, times stored in UTC. Migrati
 | 000006 | Product schema (below). Reversible; down tested. |
 | 000007 | `push_tokens` and `notifications.pushed_at` (push outbox). |
 | 000008 | Account deletion (`users.deleted_at`, nullable `users.phone`) and report handling (`reports.resolved_at`, CHECKed `status`, `reason`, `details` length). The down migration fails while deleted accounts exist: the old schema cannot hold a user without a phone. |
+| 000012 | `app_versions`: the app update policy per platform, seeded with zeros (no prompts). |
+| 000011 | News broadcasts: `broadcasts`, `broadcast_runs`, `notifications.broadcast_run_id`, notification type `news`, `users.news_push`; the push outbox index orders news last. Down tested. |
 
 ## Entities
 
@@ -23,6 +25,7 @@ the service before trips/bookings), `bio`. The legacy `name` column is kept in s
 users' trips, bookings and reviews reference it, but name, bio, photo and rating are empty and
 `phone` is NULL (released for a new registration). A deleted row keeps its `phone` only while
 `is_blocked` is true, so deletion does not lift a ban. Code that reads `phone` must expect NULL.
+`news_push` (default true) is the user's consent to staff news broadcasts.
 
 **user_blocks** — `(blocker_id, blocked_id)`. Checked in both directions by search and booking.
 
@@ -60,6 +63,26 @@ Partial unique index: one pending/approved booking per passenger per trip.
 
 **notifications** — inbox: `user_id`, `type` (CHECKed list), `trip_id`, `booking_id`, `actor_id`,
 `dedupe_key`, `read_at`. `UNIQUE (user_id, dedupe_key)` makes event delivery idempotent.
+`pushed_at` is the push outbox marker; unsent rows are claimed booking and trip types first,
+then `news`. A `news` row has `broadcast_run_id` (and only news rows do) and reads its text from
+that run; its `dedupe_key` is `broadcast:<run id>`.
+
+**broadcasts** — staff news: texts in tk (required), ru and en (empty falls back to tk),
+`segment` with `location_id` (city) or `inactive_days` (inactive), `target` with an optional
+search route `target_from_id`/`target_to_id`, schedule (`repeat_days` weekday bit set, bit 0
+Sunday; 0 is a one-off at `send_at`, NULL meaning at launch; `time_of_day` minutes after local
+midnight; `ends_at`), `send_late`, `status`, `next_run_at` (set exactly while `scheduled`),
+`created_by` with a copy of the name. No personal data.
+
+**app_versions** — one row per platform (`android`, `ios`): `latest_build`, `min_build`
+(0 disables; `min_build ≤ latest_build`), `store_url`, optional `message_tk/ru/en`,
+`updated_at`, `updated_by_name`. No personal data.
+
+**broadcast_runs** — one row per run: `status` (`sent` | `skipped` | `test`), `scheduled_for`,
+`ran_at`, `skipped_runs`, a copy of the texts and target, `recipients`, `delivered` (counted by
+the push dispatcher), `tested_by`. A partial unique index on `(broadcast_id, scheduled_for)` for
+non-test runs keeps a run from executing twice. Deleting a draft cascades to its test runs and
+their inbox rows.
 
 **device_tokens** — present for a future push channel; unused today.
 

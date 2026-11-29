@@ -29,6 +29,10 @@ const (
 	fcmSendURL      = "https://fcm.googleapis.com/v1/projects/%s/messages:send"
 	// AndroidChannel is the notification channel the app creates at start.
 	AndroidChannel = "yolugra_default"
+	// NewsChannel is the app's channel for staff news, so users can mute news in
+	// Android settings without muting bookings. An app build that predates it shows
+	// news in its default channel instead.
+	NewsChannel = "yolugra_news"
 )
 
 // ErrInvalidToken means FCM will never deliver to this token again; delete it.
@@ -39,6 +43,10 @@ type Message struct {
 	Title string
 	Body  string
 	Data  map[string]string
+	// Channel is the Android notification channel; empty is AndroidChannel.
+	Channel string
+	// Normal sends with normal priority: the push may wait for the device to wake.
+	Normal bool
 }
 
 // FCM sends messages with the FCM HTTP v1 API, authenticated as a service account.
@@ -178,12 +186,19 @@ func (f *FCM) Send(ctx context.Context, token string, m Message) error {
 	if err != nil {
 		return err
 	}
+	channel, priority := m.Channel, "HIGH"
+	if channel == "" {
+		channel = AndroidChannel
+	}
+	if m.Normal {
+		priority = "NORMAL"
+	}
 	req := fcmRequest{Message: fcmMessage{
 		Token:        token,
 		Notification: fcmNotification{Title: m.Title, Body: m.Body},
 		Data:         m.Data,
-		Android: fcmAndroid{Priority: "HIGH", Notification: fcmAndroidNotification{
-			ChannelID: AndroidChannel, DefaultSound: true,
+		Android: fcmAndroid{Priority: priority, Notification: fcmAndroidNotification{
+			ChannelID: channel, DefaultSound: true,
 		}},
 	}}
 	req.Message.APNS.Payload.APS.Sound = "default"

@@ -65,7 +65,7 @@ func (db *AppDB) ActiveUser(ctx context.Context, id string) error {
 
 const profileSelect = `
 SELECT u.id::text, COALESCE(u.phone, ''), u.first_name, u.last_name, COALESCE(u.bio, ''), COALESCE(u.photo_url, ''),
-       u.locale, u.rating_avg::float8, u.rating_count, u.created_at,
+       u.locale, u.rating_avg::float8, u.rating_count, u.created_at, u.news_push,
        (SELECT COUNT(*) FROM trips t WHERE t.driver_id = u.id AND t.status = 'completed')::int,
        (SELECT COUNT(*) FROM bookings b WHERE b.passenger_id = u.id AND b.status = 'completed')::int
 FROM users u`
@@ -76,7 +76,7 @@ const liveUser = ` WHERE u.id = $1::uuid AND NOT u.is_blocked AND u.deleted_at I
 func scanProfile(row pgx.Row) (ride.Profile, error) {
 	var p ride.Profile
 	err := row.Scan(&p.ID, &p.Phone, &p.FirstName, &p.LastName, &p.Bio, &p.PhotoURL,
-		&p.Locale, &p.RatingAvg, &p.RatingCount, &p.CreatedAt, &p.TripsAsDriver, &p.TripsAsPassenger)
+		&p.Locale, &p.RatingAvg, &p.RatingCount, &p.CreatedAt, &p.NewsPush, &p.TripsAsDriver, &p.TripsAsPassenger)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return ride.Profile{}, ride.ErrNotFound
 	}
@@ -99,9 +99,10 @@ func (db *AppDB) UpdateProfile(ctx context.Context, id string, p ride.ProfilePat
 			last_name = COALESCE($3, last_name),
 			bio = CASE WHEN $4::text IS NULL THEN bio ELSE NULLIF($4, '') END,
 			locale = COALESCE($5, locale),
+			news_push = COALESCE($6, news_push),
 			name = btrim(COALESCE($2, first_name) || ' ' || COALESCE($3, last_name))
 		WHERE id = $1::uuid
-	`, id, p.FirstName, p.LastName, p.Bio, p.Locale)
+	`, id, p.FirstName, p.LastName, p.Bio, p.Locale, p.NewsPush)
 	if err != nil {
 		return ride.Profile{}, dbErr("update profile", err)
 	}

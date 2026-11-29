@@ -244,43 +244,22 @@ func (db *AppDB) RotateRefresh(ctx context.Context, oldHash, newHash, deviceID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var userID string
-	var revoked *time.Time
-	var storedExp time.Time
-	var storedDevice string
-	err = tx.QueryRow(ctx, `
-		SELECT user_id::text, revoked_at, expires_at, device_id
-		FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE
-	`, oldHash).Scan(&userID, &revoked, &storedExp, &storedDevice)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return auth.SessionUser{}, auth.ErrUnauthorized
-	}
+	stored, err := lockRefresh(ctx, tx, oldHash)
 	if err != nil {
-		return auth.SessionUser{}, dbErr("load refresh", err)
+		return auth.SessionUser{}, err
 	}
-	if revoked != nil {
-		if _, err := tx.Exec(ctx, `
-			UPDATE refresh_tokens SET revoked_at = now()
-			WHERE user_id = $1::uuid AND revoked_at IS NULL
-		`, userID); err != nil {
-			return auth.SessionUser{}, dbErr("revoke family", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return auth.SessionUser{}, dbErr("commit reuse", err)
-		}
-		return auth.SessionUser{}, auth.ErrUnauthorized
+	if stored.revoked != nil {
+		return auth.SessionUser{}, revokeFamily(ctx, tx, stored.userID)
 	}
-	if !storedExp.After(time.Now()) {
+	if !stored.expires.After(time.Now()) {
+		// Best effort: the token is refused either way, revoking it only tidies the table.
 		_, _ = tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1`, oldHash)
 		_ = tx.Commit(ctx)
 		return auth.SessionUser{}, auth.ErrUnauthorized
 	}
-	var user auth.SessionUser
-	var blocked bool
-	if err := tx.QueryRow(ctx, `
-		SELECT id::text, phone, name, locale, is_blocked FROM users WHERE id = $1::uuid
-	`, userID).Scan(&user.ID, &user.Phone, &user.Name, &user.Locale, &blocked); err != nil {
-		return auth.SessionUser{}, dbErr("load refresh user", err)
+	user, blocked, err := refreshUser(ctx, tx, stored.userID)
+	if err != nil {
+		return auth.SessionUser{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1`, oldHash); err != nil {
 		return auth.SessionUser{}, dbErr("revoke refresh", err)
@@ -291,20 +270,71 @@ func (db *AppDB) RotateRefresh(ctx context.Context, oldHash, newHash, deviceID s
 		}
 		return auth.SessionUser{}, auth.ErrBlocked
 	}
-	device := storedDevice
+	device := stored.device
 	if deviceID != "" {
 		device = deviceID
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO refresh_tokens (user_id, token_hash, device_id, expires_at)
 		VALUES ($1::uuid, $2, $3, $4)
-	`, userID, newHash, device, exp); err != nil {
+	`, stored.userID, newHash, device, exp); err != nil {
 		return auth.SessionUser{}, dbErr("insert rotated refresh", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return auth.SessionUser{}, dbErr("commit refresh", err)
 	}
 	return user, nil
+}
+
+// storedRefresh is a refresh token row, locked for rotation.
+type storedRefresh struct {
+	userID  string
+	device  string
+	revoked *time.Time
+	expires time.Time
+}
+
+// lockRefresh locks the token's row. An unknown token is ErrUnauthorized.
+func lockRefresh(ctx context.Context, tx pgx.Tx, hash string) (storedRefresh, error) {
+	var r storedRefresh
+	err := tx.QueryRow(ctx, `
+		SELECT user_id::text, revoked_at, expires_at, device_id
+		FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE
+	`, hash).Scan(&r.userID, &r.revoked, &r.expires, &r.device)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedRefresh{}, auth.ErrUnauthorized
+	}
+	if err != nil {
+		return storedRefresh{}, dbErr("load refresh", err)
+	}
+	return r, nil
+}
+
+// revokeFamily answers the reuse of a revoked token, a sign of theft: every active token
+// of the user is revoked and committed, and the request gets ErrUnauthorized.
+func revokeFamily(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = now()
+		WHERE user_id = $1::uuid AND revoked_at IS NULL
+	`, userID); err != nil {
+		return dbErr("revoke family", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbErr("commit reuse", err)
+	}
+	return auth.ErrUnauthorized
+}
+
+// refreshUser loads the session user of a token and whether the account is blocked.
+func refreshUser(ctx context.Context, tx pgx.Tx, userID string) (auth.SessionUser, bool, error) {
+	var user auth.SessionUser
+	var blocked bool
+	if err := tx.QueryRow(ctx, `
+		SELECT id::text, phone, name, locale, is_blocked FROM users WHERE id = $1::uuid
+	`, userID).Scan(&user.ID, &user.Phone, &user.Name, &user.Locale, &blocked); err != nil {
+		return auth.SessionUser{}, false, dbErr("load refresh user", err)
+	}
+	return user, blocked, nil
 }
 
 // RevokeRefresh marks a refresh token revoked. An unknown token is not an error.

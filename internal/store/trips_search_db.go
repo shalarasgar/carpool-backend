@@ -49,112 +49,143 @@ func collectIDs(rows pgx.Rows) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// SearchTrips finds bookable trips where a pickup stop in the "from" area comes before a
-// drop-off stop in the "to" area, with at least q.Seats free on every segment between them.
-// A welayat matches its active child locations recursively. Dates and times are local to tz.
-func (db *AppDB) SearchTrips(ctx context.Context, q ride.SearchQuery, now time.Time, tz string) ([]ride.Trip, bool, error) {
-	var args []any
-	arg := func(v any) string {
-		args = append(args, v)
-		return fmt.Sprintf("$%d", len(args))
-	}
-	var ctes []string
-	areaCTE := func(name, id string) {
-		p := arg(id)
-		ctes = append(ctes, fmt.Sprintf(`%s AS (
+// searchSQL accumulates the placeholders, CTEs and WHERE terms of one trip search.
+type searchSQL struct {
+	args  []any
+	ctes  []string
+	where []string
+}
+
+// arg binds v and returns its placeholder.
+func (b *searchSQL) arg(v any) string {
+	b.args = append(b.args, v)
+	return fmt.Sprintf("$%d", len(b.args))
+}
+
+func (b *searchSQL) and(terms ...string) { b.where = append(b.where, terms...) }
+
+// area adds a recursive CTE `name` of the location id and its active descendants.
+func (b *searchSQL) area(name, id string) {
+	p := b.arg(id)
+	b.ctes = append(b.ctes, fmt.Sprintf(`%s AS (
 			SELECT id FROM locations WHERE id = %s::uuid AND is_active
 			UNION
 			SELECT l.id FROM locations l JOIN %s a ON l.parent_id = a.id WHERE l.is_active
 		)`, name, p, name))
+}
+
+// viewer hides the viewer's own trips and trips of drivers blocked either way.
+func (b *searchSQL) viewer(viewerID string) {
+	if viewerID == "" {
+		return
 	}
-	where := []string{
-		"t.status IN ('active', 'full')",
-		"t.departs_at > " + arg(now),
-		"NOT u.is_blocked",
-	}
-	if q.ViewerID != "" {
-		v := arg(q.ViewerID)
-		where = append(where, "t.driver_id <> "+v+"::uuid", fmt.Sprintf(`NOT EXISTS (
+	v := b.arg(viewerID)
+	b.and("t.driver_id <> "+v+"::uuid", fmt.Sprintf(`NOT EXISTS (
 			SELECT 1 FROM user_blocks ub
 			WHERE (ub.blocker_id = %[1]s::uuid AND ub.blocked_id = t.driver_id)
 			   OR (ub.blocker_id = t.driver_id AND ub.blocked_id = %[1]s::uuid))`, v))
-	}
-	if q.FromID != "" {
-		areaCTE("from_area", q.FromID)
-		where = append(where, "ps.location_id IN (SELECT id FROM from_area)")
+}
+
+// route picks the pickup stop in the from area and the drop-off in the to area; without an
+// area the first or the last stop.
+func (b *searchSQL) route(fromID, toID string) {
+	if fromID != "" {
+		b.area("from_area", fromID)
+		b.and("ps.location_id IN (SELECT id FROM from_area)")
 	} else {
-		where = append(where, "ps.stop_order = 0")
+		b.and("ps.stop_order = 0")
 	}
-	if q.ToID != "" {
-		areaCTE("to_area", q.ToID)
-		where = append(where, "ds.location_id IN (SELECT id FROM to_area)")
+	if toID != "" {
+		b.area("to_area", toID)
+		b.and("ds.location_id IN (SELECT id FROM to_area)")
 	} else {
-		where = append(where, "ds.stop_order = (SELECT MAX(x.stop_order) FROM trip_stops x WHERE x.trip_id = t.id)")
+		b.and("ds.stop_order = (SELECT MAX(x.stop_order) FROM trip_stops x WHERE x.trip_id = t.id)")
 	}
-	local := ""
-	if q.Date != nil || q.TimeFrom != "" || q.TimeTo != "" {
-		local = "(COALESCE(ps.planned_at, t.departs_at) AT TIME ZONE " + arg(tz) + "::text)"
+}
+
+// when filters by the local date and time of the pickup.
+func (b *searchSQL) when(q ride.SearchQuery, tz string) {
+	if q.Date == nil && q.TimeFrom == "" && q.TimeTo == "" {
+		return
 	}
+	local := "(COALESCE(ps.planned_at, t.departs_at) AT TIME ZONE " + b.arg(tz) + "::text)"
 	if q.Date != nil {
-		where = append(where, local+"::date = "+arg(q.Date.Format("2006-01-02"))+"::date")
+		b.and(local + "::date = " + b.arg(q.Date.Format("2006-01-02")) + "::date")
 	}
 	if q.TimeFrom != "" {
-		where = append(where, local+"::time >= "+arg(q.TimeFrom)+"::time")
+		b.and(local + "::time >= " + b.arg(q.TimeFrom) + "::time")
 	}
 	if q.TimeTo != "" {
-		where = append(where, local+"::time <= "+arg(q.TimeTo)+"::time")
+		b.and(local + "::time <= " + b.arg(q.TimeTo) + "::time")
 	}
+}
+
+// filters adds the price, amenity and rating filters.
+func (b *searchSQL) filters(q ride.SearchQuery) {
 	if q.PriceMin != nil {
-		where = append(where, "t.suggested_price >= "+arg(*q.PriceMin))
+		b.and("t.suggested_price >= " + b.arg(*q.PriceMin))
 	}
 	if q.PriceMax != nil {
-		where = append(where, "t.suggested_price <= "+arg(*q.PriceMax))
+		b.and("t.suggested_price <= " + b.arg(*q.PriceMax))
 	}
-	if q.AirCond {
-		where = append(where, "t.air_conditioning = 'yes'")
+	flags := []struct {
+		on   bool
+		term string
+	}{
+		{q.AirCond, "t.air_conditioning = 'yes'"},
+		{q.PetsAllowed, "t.pets_policy = 'allowed'"},
+		{q.NoSmoking, "t.smoking_policy = 'prohibited'"},
+		{q.SmokingOK, "t.smoking_policy = 'allowed'"},
+		{q.ChildSeat, "t.child_seat = 'yes'"},
 	}
-	if q.PetsAllowed {
-		where = append(where, "t.pets_policy = 'allowed'")
-	}
-	if q.NoSmoking {
-		where = append(where, "t.smoking_policy = 'prohibited'")
-	}
-	if q.SmokingOK {
-		where = append(where, "t.smoking_policy = 'allowed'")
-	}
-	if q.ChildSeat {
-		where = append(where, "t.child_seat = 'yes'")
+	for _, f := range flags {
+		if f.on {
+			b.and(f.term)
+		}
 	}
 	if q.MinLuggage != "" {
-		var sizes []string
-		for _, s := range []string{"small", "medium", "large"} {
-			if ride.LuggageRank(s) >= ride.LuggageRank(q.MinLuggage) {
-				sizes = append(sizes, s)
-			}
-		}
-		where = append(where, "t.luggage_size = ANY("+arg(sizes)+")")
+		b.and("t.luggage_size = ANY(" + b.arg(luggageAtLeast(q.MinLuggage)) + ")")
 	}
 	if q.MinRating != nil {
-		where = append(where, "u.rating_count > 0 AND u.rating_avg >= "+arg(*q.MinRating))
+		b.and("u.rating_count > 0 AND u.rating_avg >= " + b.arg(*q.MinRating))
 	}
-	order := "c.pickup_at, c.id"
-	switch q.Sort {
-	case "price_asc":
-		order = "c.price ASC NULLS LAST, c.pickup_at, c.id"
-	case "price_desc":
-		order = "c.price DESC NULLS LAST, c.pickup_at, c.id"
-	case "rating":
-		order = "c.rating DESC, c.pickup_at, c.id"
-	}
-	seats := arg(q.Seats)
-	limit := arg(q.Limit + 1)
-	offset := arg((q.Page - 1) * q.Limit)
+}
 
-	with := "WITH RECURSIVE "
-	if len(ctes) > 0 {
-		with += strings.Join(ctes, ",\n") + ",\n"
+// luggageAtLeast lists the luggage sizes not smaller than smallest.
+func luggageAtLeast(smallest string) []string {
+	var sizes []string
+	for _, s := range []string{"small", "medium", "large"} {
+		if ride.LuggageRank(s) >= ride.LuggageRank(smallest) {
+			sizes = append(sizes, s)
+		}
 	}
-	sql := with + `cand AS (
+	return sizes
+}
+
+// searchOrder is the ORDER BY of a search sort; the default is the earliest pickup.
+func searchOrder(sort string) string {
+	switch sort {
+	case "price_asc":
+		return "c.price ASC NULLS LAST, c.pickup_at, c.id"
+	case "price_desc":
+		return "c.price DESC NULLS LAST, c.pickup_at, c.id"
+	case "rating":
+		return "c.rating DESC, c.pickup_at, c.id"
+	}
+	return "c.pickup_at, c.id"
+}
+
+// sql is the whole search query: candidates with their best segment, then the free seats
+// of that segment, which must fit q.Seats.
+func (b *searchSQL) sql(q ride.SearchQuery) string {
+	seats := b.arg(q.Seats)
+	limit := b.arg(q.Limit + 1)
+	offset := b.arg((q.Page - 1) * q.Limit)
+	with := "WITH RECURSIVE "
+	if len(b.ctes) > 0 {
+		with += strings.Join(b.ctes, ",\n") + ",\n"
+	}
+	return with + `cand AS (
 		SELECT DISTINCT ON (t.id) t.id, ps.stop_order AS pickup, ds.stop_order AS dropoff,
 		       COALESCE(ps.planned_at, t.departs_at) AS pickup_at, t.suggested_price AS price,
 		       u.rating_avg AS rating, t.seats_total
@@ -162,7 +193,7 @@ func (db *AppDB) SearchTrips(ctx context.Context, q ride.SearchQuery, now time.T
 		JOIN users u ON u.id = t.driver_id
 		JOIN trip_stops ps ON ps.trip_id = t.id AND ps.stop_type IN ('pickup', 'both')
 		JOIN trip_stops ds ON ds.trip_id = t.id AND ds.stop_order > ps.stop_order AND ds.stop_type IN ('dropoff', 'both')
-		WHERE ` + strings.Join(where, "\n AND ") + `
+		WHERE ` + strings.Join(b.where, "\n AND ") + `
 		ORDER BY t.id, ps.stop_order, ds.stop_order DESC
 	)
 	SELECT c.id::text, c.pickup, c.dropoff, (c.seats_total - occ.max_load)::int
@@ -177,28 +208,27 @@ func (db *AppDB) SearchTrips(ctx context.Context, q ride.SearchQuery, now time.T
 		) seg
 	) occ
 	WHERE c.seats_total - occ.max_load >= ` + seats + `
-	ORDER BY ` + order + `
+	ORDER BY ` + searchOrder(q.Sort) + `
 	LIMIT ` + limit + ` OFFSET ` + offset
+}
 
-	rows, err := db.pool.Query(ctx, sql, args...)
+// SearchTrips finds bookable trips where a pickup stop in the "from" area comes before a
+// drop-off stop in the "to" area, with at least q.Seats free on every segment between them.
+// A welayat matches its active child locations recursively. Dates and times are local to tz.
+func (db *AppDB) SearchTrips(ctx context.Context, q ride.SearchQuery, now time.Time, tz string) ([]ride.Trip, bool, error) {
+	b := &searchSQL{}
+	b.and("t.status IN ('active', 'full')", "t.departs_at > "+b.arg(now), "NOT u.is_blocked")
+	b.viewer(q.ViewerID)
+	b.route(q.FromID, q.ToID)
+	b.when(q, tz)
+	b.filters(q)
+	rows, err := db.pool.Query(ctx, b.sql(q), b.args...)
 	if err != nil {
 		return nil, false, dbErr("search trips", err)
 	}
-	var ids []string
-	matches := map[string]ride.SegmentMatch{}
-	for rows.Next() {
-		var id string
-		var m ride.SegmentMatch
-		if err := rows.Scan(&id, &m.PickupOrder, &m.DropoffOrder, &m.FreeSeats); err != nil {
-			rows.Close()
-			return nil, false, dbErr("scan search", err)
-		}
-		ids = append(ids, id)
-		matches[id] = m
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, false, dbErr("search rows", err)
+	ids, matches, err := scanMatches(rows)
+	if err != nil {
+		return nil, false, err
 	}
 	more := len(ids) > q.Limit
 	if more {
@@ -213,4 +243,24 @@ func (db *AppDB) SearchTrips(ctx context.Context, q ride.SearchQuery, now time.T
 		trips[i].Match = &m
 	}
 	return trips, more, nil
+}
+
+// scanMatches reads the search rows: trip ids in order and the matched segment of each.
+func scanMatches(rows pgx.Rows) ([]string, map[string]ride.SegmentMatch, error) {
+	defer rows.Close()
+	var ids []string
+	matches := map[string]ride.SegmentMatch{}
+	for rows.Next() {
+		var id string
+		var m ride.SegmentMatch
+		if err := rows.Scan(&id, &m.PickupOrder, &m.DropoffOrder, &m.FreeSeats); err != nil {
+			return nil, nil, dbErr("scan search", err)
+		}
+		ids = append(ids, id)
+		matches[id] = m
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, dbErr("search rows", err)
+	}
+	return ids, matches, nil
 }

@@ -821,3 +821,54 @@ func TestPhoneChangeRequiresTheNewNumbersCode(t *testing.T) {
 		t.Fatalf("taken number err = %v", err)
 	}
 }
+
+func TestSearchFiltersByTimeAndAmenities(t *testing.T) {
+	db := integrationDB(t)
+	ctx := context.Background()
+	driver, _ := mkUser(t, db, "Driver")
+	viewer, _ := mkUser(t, db, "Viewer")
+	// 10:00 in Ashgabat (UTC+5), four days ahead.
+	day := time.Now().UTC().AddDate(0, 0, 4)
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	trip := mkTrip(t, db, driver, tripOpts{departs: day.Add(5 * time.Hour)})
+
+	found := func(q ride.SearchQuery) bool {
+		t.Helper()
+		q.ViewerID = viewer
+		q.Date = &day
+		if err := q.Normalize(); err != nil {
+			t.Fatal(err)
+		}
+		q.Limit = 50
+		list, _, err := db.SearchTrips(ctx, q, time.Now(), "Asia/Ashgabat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tr := range list {
+			if tr.ID == trip {
+				return true
+			}
+		}
+		return false
+	}
+
+	price := 50.0
+	cases := []struct {
+		name string
+		q    ride.SearchQuery
+		want bool
+	}{
+		{"whole route without areas", ride.SearchQuery{Sort: "price_asc"}, true},
+		{"morning window", ride.SearchQuery{FromID: ashgabat, TimeTo: "11:59"}, true},
+		{"afternoon window", ride.SearchQuery{FromID: ashgabat, TimeFrom: "12:00", TimeTo: "17:59"}, false},
+		{"air conditioning unset", ride.SearchQuery{FromID: ashgabat, AirCond: true}, false},
+		{"luggage unset", ride.SearchQuery{FromID: ashgabat, MinLuggage: "small"}, false},
+		{"no price set", ride.SearchQuery{FromID: ashgabat, PriceMax: &price}, false},
+		{"sorted by rating", ride.SearchQuery{FromID: ashgabat, ToID: mary, Sort: "rating"}, true},
+	}
+	for _, c := range cases {
+		if got := found(c.q); got != c.want {
+			t.Errorf("%s: found = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

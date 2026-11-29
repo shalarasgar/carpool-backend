@@ -138,102 +138,25 @@ func (db *AppDB) UpdateTrip(ctx context.Context, driverID, tripID string, p ride
 		if err != nil {
 			return err
 		}
-		if t.DriverID != driverID {
-			return ride.ErrForbidden
+		if err := editableBy(t, driverID, now); err != nil {
+			return err
 		}
-		if !t.Status.Bookable() {
-			return ride.ErrTripNotActive
+		vehicleID, seats, err := patchedSeats(ctx, tx, t, p)
+		if err != nil {
+			return err
 		}
-		if !t.DepartsAt.After(now) {
-			return ride.ErrTripStarted
-		}
-
-		vehicleID := t.VehicleID
-		if p.VehicleID != nil {
-			vehicleID = *p.VehicleID
-		}
-		seats := t.SeatsTotal
-		if p.SeatsTotal != nil {
-			seats = *p.SeatsTotal
-		}
-		if vehicleID != "" {
-			v, err := ownedVehicle(ctx, tx, driverID, vehicleID)
-			if errors.Is(err, ride.ErrNotFound) {
-				return &ride.FieldError{Field: "vehicle_id", Reason: "not_found"}
-			}
-			if err != nil {
-				return err
-			}
-			if v.PassengerSeats != nil && seats > *v.PassengerSeats {
-				return &ride.FieldError{Field: "seats_total", Reason: "exceeds_vehicle"}
-			}
-		}
-		if seats < ride.MaxLoad(t.Occupants, len(t.Stops)) {
-			return ride.ErrSeatsBelowBooked
-		}
-
 		departs, arrives := t.DepartsAt, t.ArrivesAt
 		if p.ScheduleChange() {
-			var active int
-			if err := tx.QueryRow(ctx, `
-				SELECT COUNT(*) FROM bookings WHERE trip_id = $1::uuid AND status IN ('pending', 'approved')
-			`, tripID).Scan(&active); err != nil {
-				return dbErr("active bookings", err)
-			}
-			if active > 0 {
-				return ride.ErrTripHasBookings
-			}
 			departs, arrives = *p.DepartsAt, *p.ArrivesAt
-			if err := ride.ValidateSchedule(departs, arrives, now); err != nil {
-				return err
-			}
-			if err := checkOverlap(ctx, tx, driverID, tripID, departs, arrives, buffer); err != nil {
-				return err
-			}
-			if err := shiftStops(ctx, tx, t, departs, arrives); err != nil {
+			if err := reschedule(ctx, tx, t, departs, arrives, now, buffer); err != nil {
 				return err
 			}
 		}
-
-		var amen *ride.Amenities = p.Amenities
-		if amen == nil {
-			amen = &ride.Amenities{}
+		if err := writeTripPatch(ctx, tx, tripID, p, vehicleID, seats, departs, arrives); err != nil {
+			return err
 		}
-		_, err = tx.Exec(ctx, `
-			UPDATE trips SET
-				vehicle_id = $2::uuid, seats_total = $3, departs_at = $4, arrives_at = $5,
-				suggested_price = CASE WHEN $6 THEN NULL WHEN $7::float8 IS NULL THEN suggested_price ELSE $7 END,
-				price_negotiable = COALESCE($8, price_negotiable),
-				note = CASE WHEN $9::text IS NULL THEN note ELSE NULLIF($9, '') END,
-				conditions = CASE WHEN $10::text IS NULL THEN conditions ELSE NULLIF($10, '') END,
-				air_conditioning = COALESCE(NULLIF($11, ''), air_conditioning),
-				audio_system = COALESCE(NULLIF($12, ''), audio_system),
-				music_policy = COALESCE(NULLIF($13, ''), music_policy),
-				smoking_policy = COALESCE(NULLIF($14, ''), smoking_policy),
-				pets_policy = COALESCE(NULLIF($15, ''), pets_policy),
-				luggage_size = COALESCE(NULLIF($16, ''), luggage_size),
-				child_seat = COALESCE(NULLIF($17, ''), child_seat),
-				conversation = COALESCE(NULLIF($18, ''), conversation)
-			WHERE id = $1::uuid
-		`, tripID, nullString(vehicleID), seats, departs, arrives, p.ClearPrice, p.Price, p.PriceNegotiable,
-			p.Description, p.Conditions, amen.AirConditioning, amen.AudioSystem, amen.MusicPolicy,
-			amen.SmokingPolicy, amen.PetsPolicy, amen.LuggageSize, amen.ChildSeat, amen.Conversation)
-		if isExclusion(err) {
-			return &ride.OverlapError{}
-		}
-		if err != nil {
-			return dbErr("update trip", err)
-		}
-		for order, mp := range p.MeetingPoints {
-			tag, err := tx.Exec(ctx, `
-				UPDATE trip_stops SET meeting_point = NULLIF($3, '') WHERE trip_id = $1::uuid AND stop_order = $2
-			`, tripID, order, mp)
-			if err != nil {
-				return dbErr("update meeting point", err)
-			}
-			if tag.RowsAffected() == 0 {
-				return &ride.FieldError{Field: "meeting_points", Reason: "unknown_stop"}
-			}
+		if err := setMeetingPoints(ctx, tx, tripID, p.MeetingPoints); err != nil {
+			return err
 		}
 		t.SeatsTotal = seats
 		if err := refreshTripStatus(ctx, tx, t, t.Occupants); err != nil {
@@ -242,6 +165,121 @@ func (db *AppDB) UpdateTrip(ctx context.Context, driverID, tripID string, p ride
 		return notifyPassengers(ctx, tx, tripID, ride.NoteTripUpdated, driverID,
 			fmt.Sprintf("trip_updated:%s:%d", tripID, now.UnixNano()), []ride.BookingStatus{ride.BookingApproved})
 	})
+}
+
+// editableBy refuses a trip that is not the driver's, no longer bookable, or already started.
+func editableBy(t lockedTrip, driverID string, now time.Time) error {
+	if t.DriverID != driverID {
+		return ride.ErrForbidden
+	}
+	if !t.Status.Bookable() {
+		return ride.ErrTripNotActive
+	}
+	if !t.DepartsAt.After(now) {
+		return ride.ErrTripStarted
+	}
+	return nil
+}
+
+// patchedSeats returns the vehicle and seat count after the patch: the vehicle must be the
+// driver's and hold the seats, and the seats must cover the approved load of every segment.
+func patchedSeats(ctx context.Context, tx pgx.Tx, t lockedTrip, p ride.TripPatch) (string, int, error) {
+	vehicleID := t.VehicleID
+	if p.VehicleID != nil {
+		vehicleID = *p.VehicleID
+	}
+	seats := t.SeatsTotal
+	if p.SeatsTotal != nil {
+		seats = *p.SeatsTotal
+	}
+	if vehicleID != "" {
+		v, err := ownedVehicle(ctx, tx, t.DriverID, vehicleID)
+		if errors.Is(err, ride.ErrNotFound) {
+			return "", 0, &ride.FieldError{Field: "vehicle_id", Reason: "not_found"}
+		}
+		if err != nil {
+			return "", 0, err
+		}
+		if v.PassengerSeats != nil && seats > *v.PassengerSeats {
+			return "", 0, &ride.FieldError{Field: "seats_total", Reason: "exceeds_vehicle"}
+		}
+	}
+	if seats < ride.MaxLoad(t.Occupants, len(t.Stops)) {
+		return "", 0, ride.ErrSeatsBelowBooked
+	}
+	return vehicleID, seats, nil
+}
+
+// reschedule moves the trip to departs–arrives: only without pending or approved bookings,
+// only to a valid future schedule that does not overlap the driver's other trips.
+func reschedule(ctx context.Context, tx pgx.Tx, t lockedTrip, departs, arrives, now time.Time, buffer time.Duration) error {
+	var active int
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM bookings WHERE trip_id = $1::uuid AND status IN ('pending', 'approved')
+	`, t.ID).Scan(&active); err != nil {
+		return dbErr("active bookings", err)
+	}
+	if active > 0 {
+		return ride.ErrTripHasBookings
+	}
+	if err := ride.ValidateSchedule(departs, arrives, now); err != nil {
+		return err
+	}
+	if err := checkOverlap(ctx, tx, t.DriverID, t.ID, departs, arrives, buffer); err != nil {
+		return err
+	}
+	return shiftStops(ctx, tx, t, departs, arrives)
+}
+
+// writeTripPatch updates the trip row. Fields the patch leaves out keep their values.
+func writeTripPatch(ctx context.Context, tx pgx.Tx, tripID string, p ride.TripPatch, vehicleID string, seats int,
+	departs, arrives time.Time) error {
+	amen := p.Amenities
+	if amen == nil {
+		amen = &ride.Amenities{}
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE trips SET
+			vehicle_id = $2::uuid, seats_total = $3, departs_at = $4, arrives_at = $5,
+			suggested_price = CASE WHEN $6 THEN NULL WHEN $7::float8 IS NULL THEN suggested_price ELSE $7 END,
+			price_negotiable = COALESCE($8, price_negotiable),
+			note = CASE WHEN $9::text IS NULL THEN note ELSE NULLIF($9, '') END,
+			conditions = CASE WHEN $10::text IS NULL THEN conditions ELSE NULLIF($10, '') END,
+			air_conditioning = COALESCE(NULLIF($11, ''), air_conditioning),
+			audio_system = COALESCE(NULLIF($12, ''), audio_system),
+			music_policy = COALESCE(NULLIF($13, ''), music_policy),
+			smoking_policy = COALESCE(NULLIF($14, ''), smoking_policy),
+			pets_policy = COALESCE(NULLIF($15, ''), pets_policy),
+			luggage_size = COALESCE(NULLIF($16, ''), luggage_size),
+			child_seat = COALESCE(NULLIF($17, ''), child_seat),
+			conversation = COALESCE(NULLIF($18, ''), conversation)
+		WHERE id = $1::uuid
+	`, tripID, nullString(vehicleID), seats, departs, arrives, p.ClearPrice, p.Price, p.PriceNegotiable,
+		p.Description, p.Conditions, amen.AirConditioning, amen.AudioSystem, amen.MusicPolicy,
+		amen.SmokingPolicy, amen.PetsPolicy, amen.LuggageSize, amen.ChildSeat, amen.Conversation)
+	if isExclusion(err) {
+		return &ride.OverlapError{}
+	}
+	if err != nil {
+		return dbErr("update trip", err)
+	}
+	return nil
+}
+
+// setMeetingPoints replaces the meeting points of the given stop orders.
+func setMeetingPoints(ctx context.Context, tx pgx.Tx, tripID string, points map[int]string) error {
+	for order, mp := range points {
+		tag, err := tx.Exec(ctx, `
+			UPDATE trip_stops SET meeting_point = NULLIF($3, '') WHERE trip_id = $1::uuid AND stop_order = $2
+		`, tripID, order, mp)
+		if err != nil {
+			return dbErr("update meeting point", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return &ride.FieldError{Field: "meeting_points", Reason: "unknown_stop"}
+		}
+	}
+	return nil
 }
 
 // shiftStops moves every stop's planned time with the trip. An intermediate time that

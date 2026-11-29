@@ -114,7 +114,18 @@ func (c Config) LogValue() slog.Value {
 	)
 }
 
+// validate refuses a configuration the server cannot run with, naming the variable.
 func (c Config) validate() error {
+	for _, check := range []func() error{c.validateCore, c.validatePool, c.validateDurations, c.validateLimits, c.validateLists} {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCore checks the name, port, database URL and secrets.
+func (c Config) validateCore() error {
 	if strings.TrimSpace(c.AppName) == "" {
 		return fmt.Errorf("APP_NAME is required")
 	}
@@ -124,15 +135,18 @@ func (c Config) validate() error {
 	if err := validateDatabaseURL(c.DatabaseURL); err != nil {
 		return err
 	}
-	if err := validateSecret("JWT_SECRET", c.JWTSecret); err != nil {
-		return err
+	for _, secret := range []struct{ name, value string }{
+		{"JWT_SECRET", c.JWTSecret}, {"OTP_HMAC_SECRET", c.OTPHMACSecret}, {"ADMIN_TOKEN", c.AdminToken},
+	} {
+		if err := validateSecret(secret.name, secret.value); err != nil {
+			return err
+		}
 	}
-	if err := validateSecret("OTP_HMAC_SECRET", c.OTPHMACSecret); err != nil {
-		return err
-	}
-	if err := validateSecret("ADMIN_TOKEN", c.AdminToken); err != nil {
-		return err
-	}
+	return nil
+}
+
+// validatePool checks the database pool settings.
+func (c Config) validatePool() error {
 	if c.DBMaxConns < 1 {
 		return fmt.Errorf("DB_MAX_CONNS must be at least 1")
 	}
@@ -148,6 +162,11 @@ func (c Config) validate() error {
 	if c.DBHealthCheckPeriod <= 0 {
 		return fmt.Errorf("DB_HEALTH_CHECK_PERIOD must be greater than 0")
 	}
+	return nil
+}
+
+// validateDurations checks the timeouts, TTLs, trip durations and the time zone.
+func (c Config) validateDurations() error {
 	if c.HTTPReadHeaderTimeout <= 0 || c.HTTPReadTimeout <= 0 || c.HTTPWriteTimeout <= 0 || c.HTTPIdleTimeout <= 0 {
 		return fmt.Errorf("HTTP timeouts must be greater than 0")
 	}
@@ -157,34 +176,42 @@ func (c Config) validate() error {
 	if c.OTPTTL <= 0 || c.OTPPhoneInterval <= 0 || c.SMSLease <= 0 || c.SMSSendingLease <= 0 {
 		return fmt.Errorf("OTP and SMS durations must be greater than 0")
 	}
-	if c.OTPMaxAttempts < 1 || c.OTPPhoneDailyMax < 1 || c.OTPIPHourlyMax < 1 || c.OTPDeviceHourlyMax < 1 || c.SMSMaxAttempts < 1 {
-		return fmt.Errorf("OTP and SMS attempt limits must be at least 1")
-	}
-	if c.AccessTokenTTL <= 0 || c.RefreshTokenTTL <= 0 || c.GatewayRatePerMin < 1 {
-		return fmt.Errorf("token TTL and gateway rate must be positive")
-	}
 	if _, err := time.LoadLocation(c.TimeZone); err != nil {
 		return fmt.Errorf("APP_TIMEZONE is not a known time zone")
 	}
 	if c.TripOverlapBuffer < 0 || c.TripCompleteGrace < 0 || c.TripRemindBefore < 0 {
 		return fmt.Errorf("trip durations must not be negative")
 	}
-	if c.APIRatePerMin < 1 || strings.TrimSpace(c.MediaDir) == "" {
-		return fmt.Errorf("API_RATE_PER_MIN must be positive and MEDIA_DIR is required")
-	}
 	if c.PushInterval <= 0 || c.PushMaxAge < 0 || c.PushTokenTTL < 0 {
 		return fmt.Errorf("PUSH_INTERVAL must be positive and push ages must not be negative")
 	}
+	return nil
+}
+
+// validateLimits checks the attempt and rate limits, and that MEDIA_DIR is set.
+func (c Config) validateLimits() error {
+	if c.OTPMaxAttempts < 1 || c.OTPPhoneDailyMax < 1 || c.OTPIPHourlyMax < 1 || c.OTPDeviceHourlyMax < 1 || c.SMSMaxAttempts < 1 {
+		return fmt.Errorf("OTP and SMS attempt limits must be at least 1")
+	}
+	if c.AccessTokenTTL <= 0 || c.RefreshTokenTTL <= 0 || c.GatewayRatePerMin < 1 {
+		return fmt.Errorf("token TTL and gateway rate must be positive")
+	}
+	if c.APIRatePerMin < 1 || strings.TrimSpace(c.MediaDir) == "" {
+		return fmt.Errorf("API_RATE_PER_MIN must be positive and MEDIA_DIR is required")
+	}
+	return nil
+}
+
+// validateLists checks the lists parsed from strings: prefixes, test phones, review login.
+func (c Config) validateLists() error {
 	if _, err := splitPrefixes(c.OTPMobilePrefixes); err != nil {
 		return err
 	}
 	if _, err := c.parseTestPhones(); err != nil {
 		return err
 	}
-	if _, _, err := c.parseReviewLogin(); err != nil {
-		return err
-	}
-	return nil
+	_, _, err := c.parseReviewLogin()
+	return err
 }
 
 // MobilePrefixes returns the allowed first digits of a national Turkmenistan number.

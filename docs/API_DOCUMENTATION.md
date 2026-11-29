@@ -325,7 +325,7 @@ Error codes: `422 VALIDATION_ERROR` (with `field`, `details.reason`), `404 NOT_F
 | GET | `/admin/v1/locations` | `{items: [location]}`, as `GET /v1/locations`, for the city and route pickers. |
 | GET | `/admin/v1/broadcasts?status=&page=&limit=` | Newest first, `{items, has_more}`. `status` optional. |
 | POST | `/admin/v1/broadcasts` | Body below → `201` broadcast with status `draft`. Nothing is sent before launch. |
-| POST | `/admin/v1/broadcasts/audience` | `{segment, location_id?, inactive_days?}` → `{recipients, with_push, limited}`: who a run would reach now, how many of them have a device to push to, and how many match but are held back by the frequency cap. |
+| POST | `/admin/v1/broadcasts/audience` | `{segment, location_id?, inactive_days?, cap_hours?}` → `{recipients, with_push, limited}`: who a run would reach now, how many of them have a device to push to, and how many match but are held back by the frequency cap. |
 | GET | `/admin/v1/broadcasts/{id}` | Broadcast. |
 | PUT | `/admin/v1/broadcasts/{id}` | Body below → broadcast. Draft, scheduled or paused only (`409` otherwise). A scheduled broadcast is rescheduled from now, with the launch checks. |
 | DELETE | `/admin/v1/broadcasts/{id}` | Drafts only → `204`, with their test sends. |
@@ -343,6 +343,7 @@ Body of create and update:
 | `title_tk`, `body_tk` | Required. Title ≤ 60, text ≤ 200 characters after trimming. |
 | `title_ru`, `body_ru`, `title_en`, `body_en` | Optional, but title and text of a language come together. A user whose language has no text gets Turkmen. |
 | `segment` | `all`, `drivers` (published at least one trip), `passengers` (requested at least one booking), `never_travelled` (neither), `city` (drove a trip that starts or ends in `location_id`, or booked a segment that does; a welayat includes its cities and etraps), `inactive` (has a push token and no device opened the app for `inactive_days`, 1–365; tokens are refreshed on every app start and pruned after `PUSH_TOKEN_TTL`, 60 days by default, so longer periods find nobody). Deleted, blocked and opted-out accounts never receive news. |
+| `cap_hours` | Frequency cap, default 72, 0–720: the run skips people who got any news (from any broadcast, test sends excluded) within that many hours. 0 turns it off, for example when a weekly schedule already sets the pace. |
 | `target` | `inbox` (default), `search`, `publish`. `target_from_id`, `target_to_id`: optional route for `search`, ignored otherwise. |
 | `repeat_days` | ISO weekdays, `1` Monday … `7` Sunday. Empty or absent: a one-off. |
 | `send_at` | One-off only: RFC 3339 time, or `null` to send as soon as it is launched. |
@@ -357,8 +358,9 @@ recipients, delivered, viewed, tested_by?}`. `recipients` got the inbox row; `de
 many FCM accepted on at least one device; `viewed` how many opened their notification list
 since. A run copies the texts it sent, so later edits do not change history.
 
-**Frequency cap.** A user gets at most one news run per 72 hours, whatever broadcasts overlap;
-the rest of their runs skip them (`limited` in the audience count). Test sends do not count.
+**Frequency cap.** Each broadcast sets its own `cap_hours` (default 72). A run skips everyone who
+got news from any broadcast within that window (`limited` in the audience count); with 0 it skips
+nobody. Test sends never count.
 The scheduler checks for due broadcasts every 30 seconds.
 
 ## App-store review login

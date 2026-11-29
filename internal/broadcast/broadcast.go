@@ -101,9 +101,10 @@ const (
 	MaxInactiveDays = 365
 	// LateLimit is how late a run may start before a broadcast without SendLate skips it.
 	LateLimit = time.Hour
-	// FrequencyCap is the shortest gap between two news pushes to one person, whatever
-	// broadcasts overlap. Test sends do not count.
-	FrequencyCap = 72 * time.Hour
+	// DefaultCapHours is the frequency cap of a broadcast that does not set one.
+	DefaultCapHours = 72
+	// MaxCapHours is the longest frequency cap, 30 days.
+	MaxCapHours = 720
 )
 
 var (
@@ -189,12 +190,21 @@ type Audience struct {
 	LocationID string
 	// InactiveDays is the silence of SegmentInactive.
 	InactiveDays int
+	// CapHours skips people who got any news (real runs, not test sends) within this
+	// many hours, whatever broadcast sent it. 0 sends to everyone in the segment.
+	CapHours int
 }
+
+// Cap is the frequency cap as a duration; zero means none.
+func (a Audience) Cap() time.Duration { return time.Duration(a.CapHours) * time.Hour }
 
 // Normalize validates a and clears the fields its segment does not use.
 func (a *Audience) Normalize() error {
 	if !a.Segment.valid() {
 		return invalid("segment", "unknown")
+	}
+	if a.CapHours < 0 || a.CapHours > MaxCapHours {
+		return invalid("cap_hours", "range")
 	}
 	if a.Segment == SegmentCity {
 		if a.LocationID == "" {
@@ -350,7 +360,7 @@ type Size struct {
 	Recipients int
 	// WithPush are recipients with at least one device to push to.
 	WithPush int
-	// Limited match the audience but got other news within FrequencyCap.
+	// Limited match the audience but got other news within the audience's cap.
 	Limited int
 }
 

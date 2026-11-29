@@ -13,6 +13,9 @@ import (
 )
 
 func newsDraft(a broadcast.Audience) broadcast.Draft {
+	if a.CapHours == 0 {
+		a.CapHours = broadcast.DefaultCapHours
+	}
 	return broadcast.Draft{
 		Texts:    broadcast.Texts{TitleTK: "Täzelik", BodyTK: "Täze ugurlar", TitleRU: "Новость", BodyRU: "Новые маршруты"},
 		Audience: a,
@@ -196,6 +199,15 @@ func TestBroadcastSegmentsCapAndInbox(t *testing.T) {
 	runDue(t, db, now.Add(time.Second))
 	if got(newbie) != 1 || got(awake) != 1 || got(driver) != 1 {
 		t.Fatalf("never travelled: newbie %d driver %d", got(newbie), got(driver))
+	}
+
+	// Without a cap the same people get news again at once.
+	noCap := newsDraft(broadcast.Audience{Segment: broadcast.SegmentDrivers})
+	noCap.Audience.CapHours = 0
+	launchNow(t, db, noCap, now)
+	runDue(t, db, now.Add(time.Second))
+	if got(driver) != 2 {
+		t.Fatalf("no cap: driver got %d news, want 2", got(driver))
 	}
 
 	// A test send reaches even an opted-out user and does not count for the cap.

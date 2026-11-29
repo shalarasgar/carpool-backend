@@ -17,13 +17,13 @@ const broadcastCols = `
 	b.segment, COALESCE(b.location_id::text, ''), COALESCE(b.inactive_days, 0)::int,
 	b.target, COALESCE(b.target_from_id::text, ''), COALESCE(b.target_to_id::text, ''),
 	b.repeat_days, b.send_at, b.time_of_day, b.ends_at, b.send_late, b.next_run_at,
-	b.created_by_name, b.created_at, b.updated_at`
+	b.created_by_name, b.created_at, b.updated_at, b.cap_hours`
 
 func broadcastDest(b *broadcast.Broadcast, days *int16, timeOfDay *int16) []any {
 	return []any{&b.ID, &b.Status, &b.Texts.TitleTK, &b.Texts.BodyTK, &b.Texts.TitleRU, &b.Texts.BodyRU,
 		&b.Texts.TitleEN, &b.Texts.BodyEN, &b.Audience.Segment, &b.Audience.LocationID, &b.Audience.InactiveDays,
 		&b.Target, &b.TargetFromID, &b.TargetToID, days, &b.Schedule.SendAt, timeOfDay, &b.Schedule.EndsAt,
-		&b.SendLate, &b.NextRunAt, &b.CreatedByName, &b.CreatedAt, &b.UpdatedAt}
+		&b.SendLate, &b.NextRunAt, &b.CreatedByName, &b.CreatedAt, &b.UpdatedAt, &b.Audience.CapHours}
 }
 
 // runCols reads a run aliased r. viewed counts inbox rows read after arrival.
@@ -91,14 +91,15 @@ func broadcastValues(b broadcast.Broadcast) []any {
 	return []any{string(b.Status), b.Texts.TitleTK, b.Texts.BodyTK, b.Texts.TitleRU, b.Texts.BodyRU,
 		b.Texts.TitleEN, b.Texts.BodyEN, string(b.Audience.Segment), b.Audience.LocationID, b.Audience.InactiveDays,
 		string(b.Target), b.TargetFromID, b.TargetToID, int16(b.Schedule.Days), b.Schedule.SendAt,
-		int16(b.Schedule.TimeOfDay), b.Schedule.EndsAt, b.SendLate, b.NextRunAt}
+		int16(b.Schedule.TimeOfDay), b.Schedule.EndsAt, b.SendLate, b.NextRunAt, b.Audience.CapHours}
 }
 
 const broadcastAssignments = `
 	status = $2, title_tk = $3, body_tk = $4, title_ru = $5, body_ru = $6, title_en = $7, body_en = $8,
 	segment = $9, location_id = NULLIF($10, '')::uuid, inactive_days = NULLIF($11::int, 0),
 	target = $12, target_from_id = NULLIF($13, '')::uuid, target_to_id = NULLIF($14, '')::uuid,
-	repeat_days = $15, send_at = $16, time_of_day = $17, ends_at = $18, send_late = $19, next_run_at = $20`
+	repeat_days = $15, send_at = $16, time_of_day = $17, ends_at = $18, send_late = $19, next_run_at = $20,
+	cap_hours = $21`
 
 // broadcastWriteErr turns an unknown location into the field that named it.
 func broadcastWriteErr(op string, err error) error {
@@ -123,9 +124,9 @@ func (db *AppDB) CreateBroadcast(ctx context.Context, b broadcast.Broadcast, cre
 	err := db.pool.QueryRow(ctx, `
 		INSERT INTO broadcasts (created_by, created_by_name, status, title_tk, body_tk, title_ru, body_ru,
 			title_en, body_en, segment, location_id, inactive_days, target, target_from_id, target_to_id,
-			repeat_days, send_at, time_of_day, ends_at, send_late, next_run_at)
+			repeat_days, send_at, time_of_day, ends_at, send_late, next_run_at, cap_hours)
 		VALUES (NULLIF($1, '')::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, '')::uuid, NULLIF($12::int, 0),
-			$13, NULLIF($14, '')::uuid, NULLIF($15, '')::uuid, $16, $17, $18, $19, $20, $21)
+			$13, NULLIF($14, '')::uuid, NULLIF($15, '')::uuid, $16, $17, $18, $19, $20, $21, $22)
 		RETURNING id::text
 	`, args...).Scan(&id)
 	if err != nil {
@@ -285,7 +286,8 @@ const areaCTE = `WITH area AS (
 // returns the query and the matching arguments.
 func audienceQuery(q string, first int, a broadcast.Audience, now time.Time) (string, []any) {
 	names := []string{"{seg}", "{loc}", "{days}", "{now}", "{cutoff}"}
-	args := []any{string(a.Segment), a.LocationID, a.InactiveDays, now, now.Add(-broadcast.FrequencyCap)}
+	// With no cap the cutoff is now: nobody has news newer than that.
+	args := []any{string(a.Segment), a.LocationID, a.InactiveDays, now, now.Add(-a.Cap())}
 	pairs := make([]string, 0, 2*len(names))
 	for i, n := range names {
 		pairs = append(pairs, n, "$"+strconv.Itoa(first+i))

@@ -45,6 +45,15 @@ type broadcastRequest struct {
 	TimeOfDay    string     `json:"time_of_day"`
 	EndsAt       *time.Time `json:"ends_at"`
 	SendLate     *bool      `json:"send_late"`
+	// CapHours defaults to broadcast.DefaultCapHours; 0 turns the cap off.
+	CapHours *int `json:"cap_hours"`
+}
+
+func capHours(v *int) int {
+	if v == nil {
+		return broadcast.DefaultCapHours
+	}
+	return *v
 }
 
 func (b broadcastRequest) draft() (broadcast.Draft, error) {
@@ -66,7 +75,7 @@ func (b broadcastRequest) draft() (broadcast.Draft, error) {
 		Texts: broadcast.Texts{TitleTK: b.TitleTK, BodyTK: b.BodyTK, TitleRU: b.TitleRU, BodyRU: b.BodyRU,
 			TitleEN: b.TitleEN, BodyEN: b.BodyEN},
 		Audience: broadcast.Audience{Segment: broadcast.Segment(b.Segment), LocationID: b.LocationID,
-			InactiveDays: b.InactiveDays},
+			InactiveDays: b.InactiveDays, CapHours: capHours(b.CapHours)},
 		Target:       broadcast.Target(b.Target),
 		TargetFromID: b.TargetFromID,
 		TargetToID:   b.TargetToID,
@@ -104,6 +113,7 @@ type broadcastDTO struct {
 	Segment       string           `json:"segment"`
 	LocationID    string           `json:"location_id,omitempty"`
 	InactiveDays  int              `json:"inactive_days,omitempty"`
+	CapHours      int              `json:"cap_hours"`
 	Target        string           `json:"target"`
 	TargetFromID  string           `json:"target_from_id,omitempty"`
 	TargetToID    string           `json:"target_to_id,omitempty"`
@@ -124,7 +134,8 @@ func toBroadcast(b broadcast.Broadcast) broadcastDTO {
 		TitleTK: b.Texts.TitleTK, BodyTK: b.Texts.BodyTK, TitleRU: b.Texts.TitleRU, BodyRU: b.Texts.BodyRU,
 		TitleEN: b.Texts.TitleEN, BodyEN: b.Texts.BodyEN,
 		Segment: string(b.Audience.Segment), LocationID: b.Audience.LocationID, InactiveDays: b.Audience.InactiveDays,
-		Target: string(b.Target), TargetFromID: b.TargetFromID, TargetToID: b.TargetToID,
+		CapHours: b.Audience.CapHours,
+		Target:   string(b.Target), TargetFromID: b.TargetFromID, TargetToID: b.TargetToID,
 		RepeatDays: b.Schedule.Days.ISO(), SendAt: b.Schedule.SendAt, EndsAt: b.Schedule.EndsAt,
 		SendLate: b.SendLate, NextRunAt: b.NextRunAt, CreatedByName: b.CreatedByName,
 		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
@@ -282,18 +293,19 @@ func (h AdminBroadcasts) Runs(w http.ResponseWriter, r *http.Request) {
 	httperr.WriteJSON(w, http.StatusOK, listResponse[broadcastRunDTO]{Items: mapList(list, toBroadcastRun), HasMore: more})
 }
 
-// Audience: {segment, location_id?, inactive_days?} → {recipients, with_push, limited}.
+// Audience: {segment, location_id?, inactive_days?, cap_hours?} → {recipients, with_push, limited}.
 func (h AdminBroadcasts) Audience(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Segment      string `json:"segment"`
 		LocationID   string `json:"location_id"`
 		InactiveDays int    `json:"inactive_days"`
+		CapHours     *int   `json:"cap_hours"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
 	s, err := h.Service.Audience(r.Context(), broadcast.Audience{Segment: broadcast.Segment(body.Segment),
-		LocationID: body.LocationID, InactiveDays: body.InactiveDays})
+		LocationID: body.LocationID, InactiveDays: body.InactiveDays, CapHours: capHours(body.CapHours)})
 	if err != nil {
 		writeBroadcastErr(w, h.Logger, err)
 		return

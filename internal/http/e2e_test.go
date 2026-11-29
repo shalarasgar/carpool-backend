@@ -219,7 +219,14 @@ func TestProductFlowEndToEnd(t *testing.T) {
 		t.Fatalf("passenger unread = %v", unread)
 	}
 	inbox := e.call("GET", "/v1/me/notifications", passenger, nil, http.StatusOK)
-	first := inbox["items"].([]any)[0].(map[string]any)
+	// News from broadcasts run by other tests on the shared database may come first.
+	var first map[string]any
+	for _, it := range inbox["items"].([]any) {
+		if n := it.(map[string]any); n["type"] != "news" {
+			first = n
+			break
+		}
+	}
 	if first["type"] != "booking_approved" || first["booking_id"] != bookingID {
 		t.Fatalf("inbox = %v", first)
 	}

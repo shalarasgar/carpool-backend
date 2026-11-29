@@ -13,6 +13,7 @@ PostgreSQL 16. UUID keys, `timestamptz` everywhere, times stored in UTC. Migrati
 | 000006 | Product schema (below). Reversible; down tested. |
 | 000007 | `push_tokens` and `notifications.pushed_at` (push outbox). |
 | 000008 | Account deletion (`users.deleted_at`, nullable `users.phone`) and report handling (`reports.resolved_at`, CHECKed `status`, `reason`, `details` length). The down migration fails while deleted accounts exist: the old schema cannot hold a user without a phone. |
+| 000013 | `broadcasts.cap_hours`: the frequency cap per broadcast (0–720 hours, 0 = none), 72 for existing rows. |
 | 000012 | `app_versions`: the app update policy per platform, seeded with zeros (no prompts). |
 | 000011 | News broadcasts: `broadcasts`, `broadcast_runs`, `notifications.broadcast_run_id`, notification type `news`, `users.news_push`; the push outbox index orders news last. Down tested. |
 
@@ -72,7 +73,7 @@ that run; its `dedupe_key` is `broadcast:<run id>`.
 search route `target_from_id`/`target_to_id`, schedule (`repeat_days` weekday bit set, bit 0
 Sunday; 0 is a one-off at `send_at`, NULL meaning at launch; `time_of_day` minutes after local
 midnight; `ends_at`), `send_late`, `status`, `next_run_at` (set exactly while `scheduled`),
-`created_by` with a copy of the name. No personal data.
+`cap_hours` (frequency cap, 0 = none), `created_by` with a copy of the name. No personal data.
 
 **app_versions** — one row per platform (`android`, `ios`): `latest_build`, `min_build`
 (0 disables; `min_build ≤ latest_build`), `store_url`, optional `message_tk/ru/en`,

@@ -74,8 +74,18 @@ func TestBroadcastsEndToEnd(t *testing.T) {
 	// A test send goes to the given number only and shows in the run history.
 	e.call("POST", "/admin/v1/broadcasts/"+id+"/test", e2eAdminToken, map[string]any{"phone": "+99365000000"}, http.StatusNotFound)
 	e.call("POST", "/admin/v1/broadcasts/"+id+"/test", e2eAdminToken, map[string]any{"phone": userPhone}, http.StatusCreated)
-	inbox := e.call("GET", "/v1/me/notifications", user, nil, http.StatusOK)["items"].([]any)
-	if len(inbox) != 1 || inbox[0].(map[string]any)["title"] != "Привет "+tag {
+	// Only this test's news: store tests on the shared database may send this user theirs.
+	ours := func() []map[string]any {
+		var out []map[string]any
+		for _, it := range e.call("GET", "/v1/me/notifications", user, nil, http.StatusOK)["items"].([]any) {
+			if n := it.(map[string]any); n["title"] == "Привет "+tag {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	inbox := ours()
+	if len(inbox) != 1 {
 		t.Fatalf("inbox after the test send = %v", inbox)
 	}
 
@@ -94,11 +104,11 @@ func TestBroadcastsEndToEnd(t *testing.T) {
 	}
 
 	// The inbox has the real news (in the user's language) above the test one.
-	inbox = e.call("GET", "/v1/me/notifications", user, nil, http.StatusOK)["items"].([]any)
+	inbox = ours()
 	if len(inbox) != 2 {
 		t.Fatalf("inbox = %v", inbox)
 	}
-	first := inbox[0].(map[string]any)
+	first := inbox[0]
 	if first["type"] != "news" || first["target"] != "search" || first["body"] != "Найдите первую поездку" {
 		t.Fatalf("news row = %v", first)
 	}

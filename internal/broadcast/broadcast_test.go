@@ -69,6 +69,8 @@ func TestDraftNormalize(t *testing.T) {
 		{"ru body without title", func(d *Draft) { d.Texts.BodyRU = "Текст" }, "title_ru"},
 		{"en title without body", func(d *Draft) { d.Texts.TitleEN = "Hi" }, "body_en"},
 		{"segment", func(d *Draft) { d.Audience.Segment = "vip" }, "segment"},
+		{"cap too long", func(d *Draft) { d.Audience.CapHours = MaxCapHours + 1 }, "cap_hours"},
+		{"negative cap", func(d *Draft) { d.Audience.CapHours = -1 }, "cap_hours"},
 		{"city without place", func(d *Draft) { d.Audience.Segment = SegmentCity }, "location_id"},
 		{"inactive range", func(d *Draft) { d.Audience = Audience{Segment: SegmentInactive} }, "inactive_days"},
 		{"target", func(d *Draft) { d.Target = "url" }, "target"},

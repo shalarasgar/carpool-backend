@@ -35,6 +35,9 @@ type Report struct {
 // HoursShown is how many recent hours Report.Hours holds.
 const HoursShown = 48
 
+// maxPeaks is how many busiest slots Report.Peaks holds.
+const maxPeaks = 5
+
 // BuildReport turns stored counts into the report for the days from..now. hours and days
 // may be in any order and may include buckets outside the period.
 func BuildReport(hours []HourCount, days []DayCount, first *time.Time, from, now time.Time, loc *time.Location) Report {
@@ -65,46 +68,58 @@ func BuildReport(hours []HourCount, days []DayCount, first *time.Time, from, now
 			r.Days = append(r.Days, DayCount{Day: d, Users: byDay[d.Unix()]})
 		}
 	}
-
 	// The last 48 hours, the current one included.
 	for i := HoursShown - 1; i >= 0; i-- {
 		h := HourStart(current.Add(-time.Duration(i)*time.Hour), loc)
 		r.Hours = append(r.Hours, HourCount{Start: h, Users: byHour[h.Unix()]})
 	}
-
-	// Heatmap over finished hours only: the current hour is still filling up.
-	var sum [7][24]int
-	var seen [7][24]int
-	var peak [7][24]int
+	// Before anyone was counted the heatmap covers no hours at all.
+	heatFrom := current
 	if first != nil {
-		for h := start; h.Before(current); h = HourStart(h.Add(time.Hour), loc) {
-			wd, hr := weekday(h), h.Hour()
-			n := byHour[h.Unix()]
-			sum[wd][hr] += n
-			seen[wd][hr]++
-			peak[wd][hr] = max(peak[wd][hr], n)
-		}
+		heatFrom = start
 	}
+	r.Heatmap = heatmap(byHour, heatFrom, current, loc)
+	r.Peaks = peaks(r.Heatmap)
+	return r
+}
+
+// heatmap averages the hours start..current (the current one excluded: it is still filling
+// up) into the 7×24 week slots, Monday 00:00 first.
+func heatmap(byHour map[int64]int, start, current time.Time, loc *time.Location) []Slot {
+	var sum, seen, peak [7][24]int
+	for h := start; h.Before(current); h = HourStart(h.Add(time.Hour), loc) {
+		wd, hr := weekday(h), h.Hour()
+		n := byHour[h.Unix()]
+		sum[wd][hr] += n
+		seen[wd][hr]++
+		peak[wd][hr] = max(peak[wd][hr], n)
+	}
+	slots := make([]Slot, 0, 7*24)
 	for wd := range 7 {
 		for hr := range 24 {
 			s := Slot{Weekday: wd + 1, Hour: hr, Max: peak[wd][hr]}
 			if seen[wd][hr] > 0 {
 				s.Avg = float64(sum[wd][hr]) / float64(seen[wd][hr])
 			}
-			r.Heatmap = append(r.Heatmap, s)
+			slots = append(slots, s)
 		}
 	}
+	return slots
+}
 
-	for _, s := range r.Heatmap {
+// peaks returns up to maxPeaks slots with users, busiest on average first.
+func peaks(slots []Slot) []Slot {
+	var out []Slot
+	for _, s := range slots {
 		if s.Avg > 0 {
-			r.Peaks = append(r.Peaks, s)
+			out = append(out, s)
 		}
 	}
-	sort.SliceStable(r.Peaks, func(i, j int) bool { return r.Peaks[i].Avg > r.Peaks[j].Avg })
-	if len(r.Peaks) > 5 {
-		r.Peaks = r.Peaks[:5]
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Avg > out[j].Avg })
+	if len(out) > maxPeaks {
+		out = out[:maxPeaks]
 	}
-	return r
+	return out
 }
 
 // weekday is 0 for Monday through 6 for Sunday.

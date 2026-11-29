@@ -686,7 +686,8 @@ func TestSearchMatchesSegmentsAndWelayats(t *testing.T) {
 	ctx := context.Background()
 	driver, _ := mkUser(t, db, "Driver")
 	viewer, _ := mkUser(t, db, "Viewer")
-	departs := time.Now().Add(96 * time.Hour).Truncate(time.Minute)
+	// A random day, so trips of earlier runs on the shared database rarely crowd its page.
+	departs := time.Now().Add(time.Duration(96+rand.IntN(50*24)) * time.Hour).Truncate(time.Minute)
 	trip := mkTrip(t, db, driver, tripOpts{departs: departs, seats: 3})
 	date := departs.In(time.FixedZone("UTC+5", 5*3600))
 	day := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)

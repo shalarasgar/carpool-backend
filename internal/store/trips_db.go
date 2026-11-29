@@ -58,24 +58,10 @@ func loadTrips(ctx context.Context, q dbtx, ids []string, viewerID string) ([]ri
 	if len(ids) == 0 {
 		return []ride.Trip{}, nil
 	}
-	rows, err := q.Query(ctx, tripSelect+` WHERE t.id = ANY($1::uuid[])`, ids)
+	byID, err := scanTrips(ctx, q, ids)
 	if err != nil {
-		return nil, dbErr("load trips", err)
+		return nil, err
 	}
-	byID := map[string]*ride.Trip{}
-	for rows.Next() {
-		t, err := scanTrip(rows)
-		if err != nil {
-			rows.Close()
-			return nil, dbErr("scan trip", err)
-		}
-		byID[t.ID] = &t
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, dbErr("trips rows", err)
-	}
-
 	if err := attachStops(ctx, q, ids, byID); err != nil {
 		return nil, err
 	}
@@ -92,7 +78,6 @@ func loadTrips(ctx context.Context, q dbtx, ids []string, viewerID string) ([]ri
 			return nil, err
 		}
 	}
-
 	out := make([]ride.Trip, 0, len(ids))
 	for _, id := range ids {
 		t, ok := byID[id]
@@ -104,22 +89,49 @@ func loadTrips(ctx context.Context, q dbtx, ids []string, viewerID string) ([]ri
 		for i, l := range load {
 			t.FreeBySegment[i] = max(t.SeatsTotal-l, 0)
 		}
-		if viewerID != "" {
-			t.Viewer = &ride.TripViewer{IsDriver: t.Driver.ID == viewerID}
-			if b, ok := viewerBookings[id]; ok {
-				t.Viewer.BookingID = b[0]
-				t.Viewer.BookingStatus = ride.BookingStatus(b[1])
-			}
-		}
-		if t.Vehicle != nil && !t.Viewer.CanSeePlate() {
-			t.Vehicle.Plate = ""
-		}
-		if t.Viewer == nil || !t.Viewer.IsDriver {
-			t.PendingRequests, t.ApprovedSeats = 0, 0
-		}
+		forViewer(t, viewerID, viewerBookings)
 		out = append(out, *t)
 	}
 	return out, nil
+}
+
+// scanTrips reads the trip rows of ids, by id.
+func scanTrips(ctx context.Context, q dbtx, ids []string) (map[string]*ride.Trip, error) {
+	rows, err := q.Query(ctx, tripSelect+` WHERE t.id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return nil, dbErr("load trips", err)
+	}
+	defer rows.Close()
+	byID := map[string]*ride.Trip{}
+	for rows.Next() {
+		t, err := scanTrip(rows)
+		if err != nil {
+			return nil, dbErr("scan trip", err)
+		}
+		byID[t.ID] = &t
+	}
+	if err := rows.Err(); err != nil {
+		return nil, dbErr("trips rows", err)
+	}
+	return byID, nil
+}
+
+// forViewer sets the viewer's relation to the trip and hides what only the driver, or a
+// passenger the driver approved, may see: the plate and the booking counts.
+func forViewer(t *ride.Trip, viewerID string, viewerBookings map[string][2]string) {
+	if viewerID != "" {
+		t.Viewer = &ride.TripViewer{IsDriver: t.Driver.ID == viewerID}
+		if b, ok := viewerBookings[t.ID]; ok {
+			t.Viewer.BookingID = b[0]
+			t.Viewer.BookingStatus = ride.BookingStatus(b[1])
+		}
+	}
+	if t.Vehicle != nil && !t.Viewer.CanSeePlate() {
+		t.Vehicle.Plate = ""
+	}
+	if t.Viewer == nil || !t.Viewer.IsDriver {
+		t.PendingRequests, t.ApprovedSeats = 0, 0
+	}
 }
 
 func attachStops(ctx context.Context, q dbtx, ids []string, byID map[string]*ride.Trip) error {

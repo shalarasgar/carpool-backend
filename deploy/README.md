@@ -97,10 +97,12 @@ Create the gateway key on the production server and enter it, with `https://api.
 ADMIN_TOKEN=$(grep ^ADMIN_TOKEN= .env | cut -d= -f2)
 curl -s -X POST https://api.yolugra.tech/admin/v1/gateways \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{"name":"main","operator_prefixes":["61","62","71"]}'
+  -d '{"name":"main"}'
 ```
 
-The key is shown once.
+The key is shown once. Leave `operator_prefixes` out unless there are several gateways: a gateway only ever sends to numbers matching its prefixes, so a list such as `["61","62","71"]` leaves every other number (for example `+99365…`) waiting forever.
+
+If the gateway shows "Backend unreachable", check that the phone is on Wi-Fi: mobile data on the TMCELL SIM does not reach foreign servers.
 
 ## 6. Flutter release build
 

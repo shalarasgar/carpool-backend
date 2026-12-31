@@ -85,6 +85,18 @@ the push dispatcher), `tested_by`. A partial unique index on `(broadcast_id, sch
 non-test runs keeps a run from executing twice. Deleting a draft cascades to its test runs and
 their inbox rows.
 
+**bonus_drivers** — the points programme: `user_id`, or `phone` while no account owns the number
+(exactly one is set), `note`, `is_active`, `created_by_name`.
+**bonus_awards** — points of one passenger on one trip, written in the transaction that completes the
+trip: `bonus_driver_id`, `trip_id`, `booking_id`, `passenger_id`, `points`, `same_device`, and
+`voided_at`/`voided_by_name`/`void_reason` once taken back. `UNIQUE (trip_id, passenger_id)`.
+**bonus_payouts** — `points`, `amount`, `currency`, `paid_by_name`, `request_id` (unique: a retry never
+pays twice). The balance is not stored: it is the awards that are not void minus the payouts.
+
+**trip_checkins** — one location per participant and stage (`start` | `end`) of an enrolled driver's
+trip: coordinates, `accuracy_m`, `is_mocked`, `recorded_at` (phone clock), `received_at`. Personal
+data: removed with the account and 90 days after arrival.
+
 **device_tokens** — present for a future push channel; unused today.
 
 **activity_hours** — `hour_start` (start of a local hour, primary key), `users` (distinct

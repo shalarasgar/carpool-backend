@@ -9,6 +9,7 @@ import (
 
 	"github.com/shalarasgar/carpool-backend/internal/activity"
 	"github.com/shalarasgar/carpool-backend/internal/appversion"
+	"github.com/shalarasgar/carpool-backend/internal/bonus"
 	"github.com/shalarasgar/carpool-backend/internal/broadcast"
 	"github.com/shalarasgar/carpool-backend/internal/ride"
 	"github.com/shalarasgar/carpool-backend/internal/service"
@@ -50,6 +51,42 @@ type appVersionsService interface {
 	// Save replaces a platform's policy by a, and applies it on this instance at once. It
 	// returns the policy before and after.
 	Save(ctx context.Context, a staff.Actor, p appversion.Policy) (appversion.Policy, appversion.Policy, error)
+}
+
+// adminBonusService is what the panel's handlers use of service.Bonuses.
+type adminBonusService interface {
+	// Drivers lists the enrolled drivers, active first.
+	Drivers(ctx context.Context, q ride.UserQuery, page, limit int) ([]bonus.Driver, bool, error)
+	// Driver returns one enrollment.
+	Driver(ctx context.Context, id string) (bonus.Driver, error)
+	// Enroll adds a driver by phone number.
+	Enroll(ctx context.Context, a staff.Actor, phone, note string) (bonus.Driver, error)
+	// UpdateDriver changes the note or switches the enrollment on or off.
+	UpdateDriver(ctx context.Context, id string, u bonus.DriverUpdate) (bonus.Driver, error)
+	// Trips lists a driver's trips that brought points, newest first.
+	Trips(ctx context.Context, id string, suspiciousOnly bool, page, limit int) ([]bonus.TripAwards, bool, error)
+	// Passengers sums a driver's passengers, the most frequent first.
+	Passengers(ctx context.Context, id string, page, limit int) ([]bonus.Rider, bool, error)
+	// Operations lists a driver's payouts and points taken back, newest first.
+	Operations(ctx context.Context, id string, page, limit int) ([]bonus.Operation, bool, error)
+	// Pay records a payout. repeated is true for a request that was recorded before.
+	Pay(ctx context.Context, a staff.Actor, in bonus.PayoutInput) (p bonus.Payout, repeated bool, err error)
+	// Void takes the points of an award back. changed is false when that had been done.
+	Void(ctx context.Context, a staff.Actor, awardID, reason string) (d bonus.Driver, changed bool, err error)
+}
+
+// bonusService is what the app's handlers use of service.Bonuses.
+type bonusService interface {
+	// Mine returns the caller's enrollment; ok is false for other users.
+	Mine(ctx context.Context, userID string) (d bonus.Driver, ok bool, err error)
+	// MyHistory lists the caller's trips with points and payouts, newest first.
+	MyHistory(ctx context.Context, userID string, page, limit int) ([]bonus.HistoryItem, bool, error)
+	// MyTrip returns one trip of the caller with the points of each passenger.
+	MyTrip(ctx context.Context, userID, tripID string) (bonus.TripAwards, error)
+	// CheckinState tells whether a trip asks the caller for locations.
+	CheckinState(ctx context.Context, userID, tripID string) (bonus.CheckinState, error)
+	// Checkin records where the caller is at a stage of a trip.
+	Checkin(ctx context.Context, userID, tripID string, c bonus.Checkin) error
 }
 
 // bookingsService is what the handlers use of service.Bookings.

@@ -214,6 +214,25 @@ prefilled with `from`/`to` when they are set) or `publish` (the trip form). Its 
 Android channel `yolugra_news`; every other push uses `yolugra_default`. Clients that do not
 know a type should show it with a generic title and open the notification list.
 
+## Points programme
+
+Drivers whom staff enrolled by phone number earn points for the passengers they bring: 10 per
+passenger of a completed trip, whether the driver or the lifecycle job completes it. A passenger
+counts once per trip, however many seats they booked and however often they cancelled and booked
+again. Riding again on another trip counts again. Trips completed before enrollment or while the
+enrollment is off bring nothing.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/v1/me/bonus` | `{enrolled: false}` for everybody else, else `{enrolled, active, balance, earned, paid, points_per_passenger, payout_step}`. A disabled driver stays `enrolled` with `active: false`: the points are still theirs. |
+| GET | `/v1/me/bonus/history?page=&limit=` | Newest first, two kinds of items: `{type: "trip", at, trip}` and `{type: "payout", at, payout: {id, points, amount, currency, created_at}}`. `404` outside the programme. |
+| GET | `/v1/me/bonus/trips/{id}` | `{trip, passengers: [{id, first_name, last_name, photo_url?, deleted, seats, points, void_reason?}]}`. Points taken back are `0` with a `void_reason`. |
+| GET | `/v1/trips/{id}/checkin` | `{required, start_done, end_done}`. `required` is true only for the driver and the accepted passengers of an enrolled driver's trip. |
+| POST | `/v1/trips/{id}/checkin` | `{stage: start\|end, latitude, longitude, accuracy_m, mocked, recorded_at}` → `204`. The first location of a stage stays, a repeat changes nothing. The start opens 2 h before departure, the end at departure; both are accepted until 72 h after the planned arrival, so a phone without internet may send them later with the original `recorded_at`. Otherwise `409 CHECKIN_CLOSED`. |
+
+Trip object here: `{id, from, to, departs_at, arrives_at, completed_at, passengers, points}`.
+Locations are erased 90 days after they arrive, and with the account.
+
 ## Media
 
 `GET /media/{file}` serves uploaded photos (public, cacheable).
@@ -227,7 +246,8 @@ the audit log names it `ADMIN_TOKEN`. Anything else gets `401 UNAUTHORIZED`.
 
 Two roles. **admin** can do everything. **moderator** gets the overview, reports (list, resolve),
 users (search, card, tabs, block, unblock) and analytics; account deletion, SMS gateways, staff
-management, the audit log, news broadcasts and the app update policy answer `403 FORBIDDEN`.
+management, the audit log, news broadcasts, the app update policy and the points programme answer
+`403 FORBIDDEN`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -239,7 +259,7 @@ management, the audit log, news broadcasts and the app update policy answer `403
 | POST | `/admin/v1/staff` | Admin. `{login, name, role, password}` → `201` staff. `login`: 3–32 of `a–z 0–9 . _ -`, starting with a letter or digit, stored lowercase; `name` 1–80 characters; `role` `admin|moderator`; `password` 10–72 bytes. `422 VALIDATION_ERROR` with `field`, `409 LOGIN_TAKEN`. |
 | PATCH | `/admin/v1/staff/{id}` | Admin. `{name?, role?, disabled?}` → staff. Disabling ends the account's sessions. `409 SELF_CHANGE` for one's own role or `disabled`; `409 LAST_ADMIN` when no active admin would remain. |
 | POST | `/admin/v1/staff/{id}/password` | Admin. `{password}` → `204`. Sets a new password and ends every session of that account. |
-| GET | `/admin/v1/audit?staff_id=&user_id=&action=&page=&limit=` | Admin. The audit log, newest first: `{items: [{id, staff_id?, staff_name, action, target_user_id?, target?, note?, created_at}], has_more}`. `user_id` filters entries about one app account. Actions: `staff.login`, `staff.create`, `staff.role`, `staff.disable`, `staff.enable`, `staff.update` (rename), `staff.password_reset`, `staff.password_change`, `report.resolve` (target: report id), `user.block`, `user.unblock`, `user.delete` (note: masked phone), `gateway.create`, `gateway.revoke`, `broadcast.create`, `broadcast.update`, `broadcast.launch`, `broadcast.pause`, `broadcast.resume`, `broadcast.cancel`, `broadcast.delete` (target: broadcast id, note: Turkmen title), `broadcast.test` (note: masked phone), `app_version.update` (target: platform, note: old and new builds). |
+| GET | `/admin/v1/audit?staff_id=&user_id=&action=&page=&limit=` | Admin. The audit log, newest first: `{items: [{id, staff_id?, staff_name, action, target_user_id?, target?, note?, created_at}], has_more}`. `user_id` filters entries about one app account. Actions: `staff.login`, `staff.create`, `staff.role`, `staff.disable`, `staff.enable`, `staff.update` (rename), `staff.password_reset`, `staff.password_change`, `report.resolve` (target: report id), `user.block`, `user.unblock`, `user.delete` (note: masked phone), `gateway.create`, `gateway.revoke`, `broadcast.create`, `broadcast.update`, `broadcast.launch`, `broadcast.pause`, `broadcast.resume`, `broadcast.cancel`, `broadcast.delete` (target: broadcast id, note: Turkmen title), `broadcast.test` (note: masked phone), `app_version.update` (target: platform, note: old and new builds), `bonus.enroll`, `bonus.update`, `bonus.payout` (target: bonus driver id, note: points and amount), `bonus.void` (target: award id, note: reason). |
 
 Staff object: `{id, login, name, role, created_at, last_login_at, disabled, disabled_at?}`.
 Passwords are stored as bcrypt hashes and session tokens as SHA-256; neither is ever returned or
@@ -257,6 +277,31 @@ product API.
 | POST | `/admin/v1/users/{id}/block` | Bans an account → `204`. The user cannot sign in, every request gets `403 USER_BLOCKED`, sessions and push tokens are removed. |
 | POST | `/admin/v1/users/{id}/unblock` | Lifts the ban → `204`. |
 | POST | `/admin/v1/users/delete` | Admin. `{phone, user_id?}` → `204` (`user_id` only links the audit entry to the account). Deletes the account that owns the number, exactly like `DELETE /v1/me`. For deletion requests received outside the app (the website); check first that the requester owns the number. `404` when no account has it, `409 TRIP_IN_PROGRESS` as above. |
+
+## Admin: points programme
+
+Admin role. Points are never removed automatically: flags only point staff at trips to check.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/admin/v1/bonus/drivers?q=&page=&limit=` | Enrolled drivers, active first. `q` searches the name, the note, or the phone. |
+| POST | `/admin/v1/bonus/drivers` | `{phone, note?}` → `201` driver. A number without an account is enrolled too and starts to earn once its owner registers. `422 INVALID_PHONE`, `409 ALREADY_ENROLLED`. |
+| GET, PATCH | `/admin/v1/bonus/drivers/{id}` | PATCH `{note?, active?}`. Points stay when the enrollment is switched off. |
+| GET | `/admin/v1/bonus/drivers/{id}/trips?suspicious=true&page=&limit=` | Trip objects with `driver_track` and `awards`: `{id, passenger, seats, points, ordinal, flags, track, void?}`. `ordinal` is which trip of this passenger with this driver it is. A track is `{start?, end?, distance_km?}`. |
+| GET | `/admin/v1/bonus/drivers/{id}/passengers?page=&limit=` | `{passenger, trips, points, flagged, first_trip_at, last_trip_at}`, the most frequent first. |
+| GET | `/admin/v1/bonus/drivers/{id}/operations?page=&limit=` | Payouts and points taken back, newest first: `{type: payout, at, payout}` or `{type: void, at, award, trip}`. |
+| POST | `/admin/v1/bonus/drivers/{id}/payouts` | `{points, request_id}` → `201` payout, 1 manat per point. `points` is a multiple of 40 within the balance (`422`, `409 INSUFFICIENT_POINTS`). `request_id` is a UUID made by the client for one payout: repeating it returns the first payout with `200` and pays nothing; with other points or another driver it is `409 REQUEST_REUSED`. |
+| POST | `/admin/v1/bonus/awards/{id}/void` | `{reason}` → driver. Takes the points of one passenger back; the driver sees the reason. Idempotent. `409 POINTS_PAID` when the balance no longer holds them. |
+
+Driver object: `{id, phone?, user_id?, first_name, last_name, photo_url?, note, active, deleted,
+created_by, created_at, trips, passengers, balance, earned, paid, payable}`.
+
+Flags: `same_device` (both accounts signed in on one phone), `round_trip` (the way back with the same
+passenger within 24 h), `finished_early` (completed in under half of the planned time),
+`only_this_driver` (3 or more trips, never with another driver), `passenger_deleted`,
+`location_missing`, `location_mismatch` (too far apart to share a car, given the time between the two
+locations), `not_moved` (start and end under 5 km apart), `location_fake` (mock provider). The rules
+are in `internal/bonus/award.go`.
 
 ## Admin: panel
 

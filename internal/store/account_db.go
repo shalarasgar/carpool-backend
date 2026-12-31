@@ -22,6 +22,8 @@ import (
 //     the reviews about the user are deleted;
 //   - free text the user wrote (trip notes, meeting points, booking messages, review
 //     comments) is cleared; the ratings the user gave to others stay, without the comment;
+//   - locations sent on trips are deleted and the points programme ends for the user; the
+//     points and payouts stay, without a name;
 //   - name, photo, bio and rating are cleared and the phone number is released.
 //
 // A trip the user drives that has already departed cannot be cancelled, so the deletion is
@@ -161,6 +163,11 @@ func eraseUserData(ctx context.Context, tx pgx.Tx, userID, phone string, now tim
 		{"delete push tokens", `DELETE FROM push_tokens WHERE user_id = $1::uuid`},
 		{"delete device tokens", `DELETE FROM device_tokens WHERE user_id = $1::uuid`},
 		{"delete sessions", `DELETE FROM refresh_tokens WHERE user_id = $1::uuid`},
+		{"delete trip locations", `DELETE FROM trip_checkins WHERE user_id = $1::uuid`},
+		// Runs before the users row loses its phone. A number no account was linked to has no points.
+		{"delete unlinked bonus number", `
+			DELETE FROM bonus_drivers WHERE phone = (SELECT phone FROM users WHERE id = $1::uuid)`},
+		{"end bonus enrollment", `UPDATE bonus_drivers SET is_active = false, note = '' WHERE user_id = $1::uuid`},
 		{"delete blocks", `DELETE FROM user_blocks WHERE blocker_id = $1::uuid OR blocked_id = $1::uuid`},
 		// Reports about an account that no longer exists are moot. Reports the user filed
 		// about others stay for moderation; they now point at the empty row.

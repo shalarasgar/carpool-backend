@@ -8,7 +8,7 @@ Go API for Ýolugra, an intercity carpool app for Turkmenistan. Phone + OTP logi
 
 Sibling folders under `../`: `yolugra` (Flutter app, product docs in `yolugra/docs`), `admin_yolugra` (Flutter web admin panel), `website` (static public site: privacy policy, terms, account deletion; `go run .` builds `public/`), `sms/delivery_sms_sender/delivery_sms_sender` (the Android SMS gateway app). Only this repo and `yolugra` are git repos.
 
-`docs/PROJECT_SPEC.md` is the original brief. Read the relevant section before implementing a feature, and do not add features it does not list (no payments, chat, or maps APIs). Where the spec, the README, and the code disagree, the code wins: parts of the README predate auth and push.
+`docs/PROJECT_SPEC.md` is the original brief. Read the relevant section before implementing a feature, and do not add features it does not list (no payments, chat, or maps APIs). The points programme (`internal/bonus`) is the owner's own addition. Where the spec, the README, and the code disagree, the code wins: parts of the README predate auth and push.
 
 ## Commands
 
@@ -53,7 +53,7 @@ cmd/api/main.go            composition root: the only place that wires concrete 
 internal/http              router, middleware, handlers (transport)
 internal/service           use cases; no HTTP types, no SQL
 internal/store             PostgreSQL (pgx); implements the service interfaces
-internal/ride | auth | smsqueue | staff | activity    domain: types, rules, sentinel errors; no HTTP, no SQL
+internal/ride | auth | smsqueue | staff | activity | bonus    domain: types, rules, sentinel errors; no HTTP, no SQL
 ```
 
 Dependencies point inward: `http → service → domain ← store`. Keep it that way:
@@ -98,6 +98,10 @@ Every `/admin/v1/*` route sits behind `middleware.StaffAuth`, which accepts eith
 
 `internal/activity` counts distinct users per local hour and day for analytics (`middleware.TrackActivity` on `/v1`). User ids of the current hour and day stay in memory only long enough to count each person once; only counts are persisted. Storing per-user activity would be new personal data and would require the site changes described under Conventions.
 
+### Points programme
+
+Drivers enrolled by staff earn 10 points per passenger (`internal/bonus`, `service.Bonuses`, `/admin/v1/bonus`, `/v1/me/bonus`). Points are given in `finishTrip`, the one place both the driver and the lifecycle job complete a trip through. An enrollment made by phone is bound to its account lazily by `linkBonusDrivers`, which every reader calls first. Payouts and voids lock the `bonus_drivers` row. Flags are computed on read from all awards of a driver (`bonus.Review`) and never change points. Participants of such trips send one location at the start and one at the end (`trip_checkins`); nothing is tracked in between.
+
 ### Errors and localization
 
 Failures are sentinel errors in the domain packages (`ride.ErrX`, plus `*ride.FieldError{Field, Reason}` for validation and `*ride.OverlapError`). Handlers map them to the envelope `{"error":{"code","message","field?","details?"}}`:
@@ -136,7 +140,7 @@ separate tasks.
 
 | Layer | Packages | May import | Never imports |
 | --- | --- | --- | --- |
-| Domain | `internal/ride`, `auth`, `smsqueue`, `staff`, `activity`, `broadcast`, `appversion` | stdlib, other domain packages | `net/http`, `pgx`, `chi`, `internal/store`, `internal/service`, `internal/http` |
+| Domain | `internal/ride`, `auth`, `smsqueue`, `staff`, `activity`, `broadcast`, `appversion`, `bonus` | stdlib, other domain packages | `net/http`, `pgx`, `chi`, `internal/store`, `internal/service`, `internal/http` |
 | Use cases | `internal/service` (plus `push`, `jobs`) | domain, stdlib, `slog` | `net/http`, `pgx`, `chi`, `internal/store`, `internal/http` |
 | Adapters | `internal/store` (pgx), `internal/http/...` (chi) | domain, the consumer interfaces they implement or call | each other: a handler never touches `store`, the store never touches `http` |
 | Composition | `cmd/api/main.go` | everything | — |
@@ -192,7 +196,7 @@ All must pass, and the grep checks must print nothing:
 gofmt -l cmd internal
 go vet ./...
 go test ./...            # plus the integration run with CARPOOL_TEST_DATABASE_URL after store/migration changes
-grep -lE '"(net/http|github.com/jackc/pgx|github.com/go-chi)|internal/(store|service|http)"' internal/{ride,auth,smsqueue,staff,activity,broadcast,appversion}/*.go | grep -v _test
+grep -lE '"(net/http|github.com/jackc/pgx|github.com/go-chi)|internal/(store|service|http)"' internal/{ride,auth,smsqueue,staff,activity,broadcast,appversion,bonus}/*.go | grep -v _test
 grep -lE '"(net/http|github.com/jackc/pgx|github.com/go-chi)|internal/(store|http)"' internal/service/*.go | grep -v _test
 grep -lE 'internal/store"|jackc/pgx' internal/http/handlers/*.go internal/http/middleware/*.go
 find internal cmd -name '*.go' ! -name '*_test.go' | xargs wc -l | awk '$1>500 && $2!="total"'

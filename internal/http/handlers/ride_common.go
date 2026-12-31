@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shalarasgar/carpool-backend/internal/auth"
+	"github.com/shalarasgar/carpool-backend/internal/bonus"
 	httperr "github.com/shalarasgar/carpool-backend/internal/http/errors"
 	"github.com/shalarasgar/carpool-backend/internal/i18n"
 	"github.com/shalarasgar/carpool-backend/internal/media"
@@ -42,6 +43,12 @@ var rideErrors = []struct {
 	{ride.ErrContactUnavailable, http.StatusForbidden, "CONTACT_UNAVAILABLE"},
 	{ride.ErrUserBlocked, http.StatusForbidden, "USER_UNAVAILABLE"},
 	{ride.ErrTripInProgress, http.StatusConflict, "TRIP_IN_PROGRESS"},
+	{bonus.ErrNotFound, http.StatusNotFound, "NOT_FOUND"},
+	{bonus.ErrAlreadyEnrolled, http.StatusConflict, "ALREADY_ENROLLED"},
+	{bonus.ErrInsufficientPoints, http.StatusConflict, "INSUFFICIENT_POINTS"},
+	{bonus.ErrPointsPaid, http.StatusConflict, "POINTS_PAID"},
+	{bonus.ErrRequestReused, http.StatusConflict, "REQUEST_REUSED"},
+	{bonus.ErrCheckinClosed, http.StatusConflict, "CHECKIN_CLOSED"},
 	{media.ErrTooLarge, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE"},
 	{media.ErrUnsupported, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA"},
 	{auth.ErrInvalidPhone, http.StatusUnprocessableEntity, "INVALID_PHONE"},
@@ -58,10 +65,12 @@ func writeRideErr(w http.ResponseWriter, r *http.Request, logger *slog.Logger, e
 	loc := locale(r)
 	var field *ride.FieldError
 	if errors.As(err, &field) {
-		httperr.WriteJSON(w, http.StatusUnprocessableEntity, httperr.Envelope{Error: httperr.Body{
-			Code: "VALIDATION_ERROR", Message: i18n.Message(loc, "VALIDATION_ERROR"),
-			Field: field.Field, Details: map[string]string{"reason": field.Reason},
-		}})
+		writeFieldErr(w, loc, field.Field, field.Reason)
+		return
+	}
+	var bonusField *bonus.FieldError
+	if errors.As(err, &bonusField) {
+		writeFieldErr(w, loc, bonusField.Field, bonusField.Reason)
 		return
 	}
 	var overlap *ride.OverlapError
@@ -88,6 +97,13 @@ func writeRideErr(w http.ResponseWriter, r *http.Request, logger *slog.Logger, e
 		logger.Error("request failed", "path", r.URL.Path, "err", err)
 	}
 	httperr.Write(w, http.StatusInternalServerError, "INTERNAL", i18n.Message(loc, "INTERNAL"))
+}
+
+func writeFieldErr(w http.ResponseWriter, loc, field, reason string) {
+	httperr.WriteJSON(w, http.StatusUnprocessableEntity, httperr.Envelope{Error: httperr.Body{
+		Code: "VALIDATION_ERROR", Message: i18n.Message(loc, "VALIDATION_ERROR"),
+		Field: field, Details: map[string]string{"reason": reason},
+	}})
 }
 
 func badJSON(w http.ResponseWriter, r *http.Request) {

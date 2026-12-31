@@ -379,7 +379,8 @@ func (db *AppDB) CompleteTrip(ctx context.Context, driverID, tripID string, now 
 }
 
 // finishTrip moves a departed trip to completed or expired. Approved bookings complete and
-// pending ones expire. The caller holds the trip lock.
+// pending ones expire. A driver of the points programme gets the points here, so both ways a
+// trip ends (by the driver, by the lifecycle job) pay the same. The caller holds the trip lock.
 func finishTrip(ctx context.Context, tx pgx.Tx, tripID string, status ride.TripStatus, now time.Time) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE trips SET status = $2::trip_status, completed_at = $3 WHERE id = $1::uuid
@@ -397,6 +398,9 @@ func finishTrip(ctx context.Context, tx pgx.Tx, tripID string, status ride.TripS
 		UPDATE bookings SET status = 'completed', completed_at = $2 WHERE trip_id = $1::uuid AND status = 'approved'
 	`, tripID, now); err != nil {
 		return dbErr("complete bookings", err)
+	}
+	if err := awardTripPoints(ctx, tx, tripID, now); err != nil {
+		return err
 	}
 	var driverID string
 	if err := tx.QueryRow(ctx, `SELECT driver_id::text FROM trips WHERE id = $1::uuid`, tripID).Scan(&driverID); err != nil {

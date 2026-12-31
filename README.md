@@ -207,6 +207,7 @@ curl -s -X POST http://localhost:8080/admin/v1/users/<user-id>/block -H "Authori
 - A user-to-user block does not cancel bookings made before it. Either side can cancel or reject them.
 - An account banned by an admin keeps its phone number after deletion, so deleting and signing up again does not lift a ban.
 - The spec's admin list also names "activate/deactivate locations"; that is still done in the database.
+- The points programme for drivers who advertise the app is not in the spec; the owner asked for it. Payouts are cash and are only recorded here. There is no limit on repeat passengers: staff judge the flags before paying.
 - Phone numbers stored in the database must match `+993` followed by 8 digits.
 - A user cannot block or review themselves. Those checks are database constraints.
 - Phase A error messages are English. Localized text arrives with the i18n work in a later phase. Codes (`INTERNAL`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`) are stable.

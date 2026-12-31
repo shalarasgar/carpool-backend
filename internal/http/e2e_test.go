@@ -119,7 +119,7 @@ func startE2E(t *testing.T, reviewPhone string, phones ...string) e2e {
 		Profiles:   service.NewProfiles(db, media.Disk{Dir: t.TempDir()}, authSvc, nil),
 		Trips:      trips, Bookings: service.NewBookings(db), Moderation: service.NewModeration(db),
 		Admin: service.NewAdmin(db, nil), Analytics: service.NewAnalytics(db, nil), Activity: activity, Staff: service.NewStaff(db, nil),
-		Broadcasts: broadcasts, AppVersions: service.NewAppVersions(db, nil),
+		Broadcasts: broadcasts, Bonuses: service.NewBonuses(db, []string{"6", "7"}), AppVersions: service.NewAppVersions(db, nil),
 		Limiter: &middleware.WindowLimiter{Max: 1000, Window: time.Minute}, MediaDir: t.TempDir(),
 	})
 	srv := httptest.NewServer(router)

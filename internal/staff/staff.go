@@ -141,6 +141,10 @@ const (
 	ActionBroadcastCancel = "broadcast.cancel"
 	ActionBroadcastDelete = "broadcast.delete"
 	ActionBroadcastTest   = "broadcast.test"
+	ActionBonusEnroll     = "bonus.enroll"
+	ActionBonusUpdate     = "bonus.update"
+	ActionBonusPayout     = "bonus.payout"
+	ActionBonusVoid       = "bonus.void"
 	// ActionAppVersionUpdate changes the app update policy (target: platform).
 	ActionAppVersionUpdate = "app_version.update"
 )

@@ -36,8 +36,8 @@ func mountAdminAPI(r chi.Router, deps Deps, logger *slog.Logger) {
 }
 
 // mountAdmin registers the panel routes. Moderators get the read pages, reports and
-// bans; account deletion, gateways, staff, the audit log, broadcasts and the app update
-// policy need the admin role.
+// bans; account deletion, gateways, staff, the audit log, broadcasts, the app update policy
+// and the points programme need the admin role.
 func mountAdmin(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.AuditRecorder) {
 	if deps.Staff != nil {
 		h := handlers.StaffHandler{Logger: logger, Service: deps.Staff}
@@ -72,6 +72,7 @@ func mountAdmin(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.Audit
 		}
 		mountAdminTeam(r, deps, logger, rec)
 		mountAdminNews(r, deps, logger, rec)
+		mountAdminBonus(r, deps, logger, rec)
 	})
 }
 
@@ -118,4 +119,21 @@ func mountAdminNews(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.A
 	r.Post("/broadcasts/{id}/cancel", b.Cancel())
 	r.Post("/broadcasts/{id}/test", b.Test)
 	r.Get("/broadcasts/{id}/runs", b.Runs)
+}
+
+// mountAdminBonus registers the admin-only points programme of drivers.
+func mountAdminBonus(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.AuditRecorder) {
+	if deps.Bonuses == nil {
+		return
+	}
+	b := handlers.AdminBonus{Logger: logger, Service: deps.Bonuses, Audit: rec}
+	r.Get("/bonus/drivers", b.Drivers)
+	r.Post("/bonus/drivers", b.Enroll)
+	r.Get("/bonus/drivers/{id}", b.Driver)
+	r.Patch("/bonus/drivers/{id}", b.UpdateDriver)
+	r.Get("/bonus/drivers/{id}/trips", b.Trips)
+	r.Get("/bonus/drivers/{id}/passengers", b.Passengers)
+	r.Get("/bonus/drivers/{id}/operations", b.Operations)
+	r.Post("/bonus/drivers/{id}/payouts", b.Pay)
+	r.Post("/bonus/awards/{id}/void", b.Void)
 }

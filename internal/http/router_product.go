@@ -37,6 +37,7 @@ func mountProduct(r chi.Router, deps Deps, logger *slog.Logger) {
 		}
 		mountAccount(r, deps, logger, me, trips)
 		mountTrips(r, trips)
+		mountBonus(r, deps, logger)
 	})
 }
 
@@ -94,4 +95,17 @@ func mountTrips(r chi.Router, trips handlers.Trips) {
 	r.Post("/bookings/{id}/cancel", trips.CancelBooking)
 	r.Get("/bookings/{id}/contact", trips.Contact)
 	r.Post("/bookings/{id}/review", trips.Review)
+}
+
+// mountBonus registers the driver's own points and the locations of trips that earn them.
+func mountBonus(r chi.Router, deps Deps, logger *slog.Logger) {
+	if deps.Bonuses == nil {
+		return
+	}
+	b := handlers.Bonus{Logger: logger, Service: deps.Bonuses}
+	r.Get("/me/bonus", b.Mine)
+	r.Get("/me/bonus/history", b.History)
+	r.Get("/me/bonus/trips/{id}", b.Trip)
+	r.Get("/trips/{id}/checkin", b.CheckinState)
+	r.Post("/trips/{id}/checkin", b.Checkin)
 }

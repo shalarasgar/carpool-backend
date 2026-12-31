@@ -80,6 +80,7 @@ type services struct {
 	activity   *service.Activity
 	staff      *service.Staff
 	broadcasts *service.Broadcasts
+	bonuses    *service.Bonuses
 }
 
 // startServices builds the services that run jobs and starts each job; they stop with ctx.
@@ -105,12 +106,15 @@ func startServices(ctx context.Context, cfg config.Config, appDB *store.AppDB, l
 		staff: service.NewStaff(appDB, logger.With("component", "staff")),
 		// News broadcasts are written into inboxes on schedule; push, when enabled, delivers them.
 		broadcasts: service.NewBroadcasts(appDB, appLoc, cfg.MobilePrefixes(), logger.With("component", "broadcasts")),
+		// The points programme. Trip locations past their retention are erased hourly.
+		bonuses: service.NewBonuses(appDB, cfg.MobilePrefixes()),
 	}
 	go jobs.NewReaper(s.gateway, 15*time.Second, logger).Run(ctx)
 	go jobs.NewReaper(s.trips, time.Minute, logger.With("job", "trip_lifecycle")).Run(ctx)
 	go jobs.NewReaper(s.activity, time.Minute, logger.With("job", "activity")).Run(ctx)
 	go jobs.NewReaper(s.staff, time.Hour, logger.With("job", "staff_sessions")).Run(ctx)
 	go jobs.NewReaper(s.broadcasts, 30*time.Second, logger.With("job", "broadcasts")).Run(ctx)
+	go jobs.NewReaper(s.bonuses, time.Hour, logger.With("job", "trip_locations")).Run(ctx)
 	return s, nil
 }
 
@@ -185,6 +189,7 @@ func routerDeps(cfg config.Config, pool *pgxpool.Pool, appDB *store.AppDB, s ser
 		Admin:       service.NewAdmin(appDB, s.loc),
 		Analytics:   service.NewAnalytics(appDB, s.loc),
 		Broadcasts:  s.broadcasts,
+		Bonuses:     s.bonuses,
 		AppVersions: service.NewAppVersions(appDB, logger.With("component", "app_versions")),
 		Staff:       s.staff,
 		Activity:    s.activity,

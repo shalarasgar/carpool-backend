@@ -41,6 +41,9 @@ type Deps struct {
 	AppVersions *service.AppVersions
 	// Broadcasts mounts the admin news broadcasts (admin role). Nil leaves them out.
 	Broadcasts *service.Broadcasts
+	// Bonuses mounts the drivers' points programme: its admin pages (admin role), the
+	// driver's own points and the trip locations. Nil leaves them out.
+	Bonuses *service.Bonuses
 	// Analytics mounts the admin activity report. Nil leaves it out.
 	Analytics *service.Analytics
 	// Staff mounts panel sign-in, staff accounts and the audit log, and admits staff
@@ -122,5 +125,5 @@ func mountPublic(r chi.Router, deps Deps, logger *slog.Logger) {
 // hasAdmin reports whether any admin service is set, so /admin/v1 is mounted.
 func (d Deps) hasAdmin() bool {
 	return d.Gateway != nil || d.Moderation != nil || d.Admin != nil || d.Analytics != nil || d.Staff != nil ||
-		d.Broadcasts != nil || d.AppVersions != nil
+		d.Broadcasts != nil || d.AppVersions != nil || d.Bonuses != nil
 }

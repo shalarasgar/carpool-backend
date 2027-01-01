@@ -32,7 +32,7 @@ func (h Bonus) Mine(w http.ResponseWriter, r *http.Request) {
 	}
 	httperr.WriteJSON(w, http.StatusOK, map[string]any{
 		"enrolled": true, "active": d.Active, "balance": d.Balance.Available(), "earned": d.Balance.Earned,
-		"paid": d.Balance.Paid, "points_per_passenger": bonus.PointsPerPassenger, "payout_step": bonus.PayoutStep,
+		"paid": d.Balance.Paid, "points_per_passenger": bonus.PointsPerPassenger,
 	})
 }
 

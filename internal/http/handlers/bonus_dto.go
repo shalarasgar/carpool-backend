@@ -27,14 +27,13 @@ type bonusDriverDTO struct {
 	Balance    int       `json:"balance"`
 	Earned     int       `json:"earned"`
 	Paid       int       `json:"paid"`
-	Payable    int       `json:"payable"`
 }
 
 func toBonusDriver(d bonus.Driver) bonusDriverDTO {
 	return bonusDriverDTO{ID: d.ID, Phone: d.Phone, UserID: d.UserID, FirstName: d.FirstName, LastName: d.LastName,
 		PhotoURL: d.PhotoURL, Note: d.Note, Active: d.Active, Deleted: d.Deleted, CreatedBy: d.CreatedBy,
 		CreatedAt: d.CreatedAt, Trips: d.Trips, Passengers: d.Passengers, Balance: d.Balance.Available(),
-		Earned: d.Balance.Earned, Paid: d.Balance.Paid, Payable: d.Balance.Payable()}
+		Earned: d.Balance.Earned, Paid: d.Balance.Paid}
 }
 
 type bonusVoidDTO struct {

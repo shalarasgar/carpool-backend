@@ -36,14 +36,11 @@ func award(id, passenger string, from, to Place, departs time.Time) Award {
 func TestBalance(t *testing.T) {
 	t.Parallel()
 	b := Balance{Earned: 170, Paid: 40}
-	if b.Available() != 130 || b.Payable() != 120 {
-		t.Fatalf("available %d, payable %d", b.Available(), b.Payable())
-	}
-	if (Balance{Earned: 30}).Payable() != 0 {
-		t.Fatal("less than one step must not be payable")
+	if b.Available() != 130 {
+		t.Fatalf("available %d", b.Available())
 	}
 	for points, want := range map[int]error{
-		40: nil, 120: nil, 0: ErrValidation, -40: ErrValidation, 30: ErrValidation, 50: ErrValidation, 160: ErrInsufficientPoints,
+		1: nil, 10: nil, 50: nil, 130: nil, 0: ErrValidation, -40: ErrValidation, 131: ErrInsufficientPoints,
 	} {
 		if err := b.CheckPayout(points); !errors.Is(err, want) {
 			t.Errorf("payout of %d = %v, want %v", points, err, want)

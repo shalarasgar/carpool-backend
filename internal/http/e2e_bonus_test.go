@@ -52,7 +52,7 @@ func TestBonusEndToEnd(t *testing.T) {
 	e.call("POST", "/v1/trips/"+tripID+"/complete", driver, nil, http.StatusOK)
 
 	mine := e.call("GET", "/v1/me/bonus", driver, nil, http.StatusOK)
-	if mine["enrolled"] != true || mine["balance"].(float64) != 10 || mine["payout_step"].(float64) != 40 {
+	if mine["enrolled"] != true || mine["balance"].(float64) != 10 {
 		t.Fatalf("mine = %v", mine)
 	}
 	history := e.call("GET", "/v1/me/bonus/history", driver, nil, http.StatusOK)["items"].([]any)

@@ -224,7 +224,7 @@ enrollment is off bring nothing.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/v1/me/bonus` | `{enrolled: false}` for everybody else, else `{enrolled, active, balance, earned, paid, points_per_passenger, payout_step}`. A disabled driver stays `enrolled` with `active: false`: the points are still theirs. |
+| GET | `/v1/me/bonus` | `{enrolled: false}` for everybody else, else `{enrolled, active, balance, earned, paid, points_per_passenger}`. A disabled driver stays `enrolled` with `active: false`: the points are still theirs. |
 | GET | `/v1/me/bonus/history?page=&limit=` | Newest first, two kinds of items: `{type: "trip", at, trip}` and `{type: "payout", at, payout: {id, points, amount, currency, created_at}}`. `404` outside the programme. |
 | GET | `/v1/me/bonus/trips/{id}` | `{trip, passengers: [{id, first_name, last_name, photo_url?, deleted, seats, points, void_reason?}]}`. Points taken back are `0` with a `void_reason`. |
 | GET | `/v1/trips/{id}/checkin` | `{required, start_done, end_done}`. `required` is true only for the driver and the accepted passengers of an enrolled driver's trip. |
@@ -290,11 +290,11 @@ Admin role. Points are never removed automatically: flags only point staff at tr
 | GET | `/admin/v1/bonus/drivers/{id}/trips?suspicious=true&page=&limit=` | Trip objects with `driver_track` and `awards`: `{id, passenger, seats, points, ordinal, flags, track, void?}`. `ordinal` is which trip of this passenger with this driver it is. A track is `{start?, end?, distance_km?}`. |
 | GET | `/admin/v1/bonus/drivers/{id}/passengers?page=&limit=` | `{passenger, trips, points, flagged, first_trip_at, last_trip_at}`, the most frequent first. |
 | GET | `/admin/v1/bonus/drivers/{id}/operations?page=&limit=` | Payouts and points taken back, newest first: `{type: payout, at, payout}` or `{type: void, at, award, trip}`. |
-| POST | `/admin/v1/bonus/drivers/{id}/payouts` | `{points, request_id}` → `201` payout, 1 manat per point. `points` is a multiple of 40 within the balance (`422`, `409 INSUFFICIENT_POINTS`). `request_id` is a UUID made by the client for one payout: repeating it returns the first payout with `200` and pays nothing; with other points or another driver it is `409 REQUEST_REUSED`. |
+| POST | `/admin/v1/bonus/drivers/{id}/payouts` | `{points, request_id}` → `201` payout, 1 manat per point. `points` is any number from 1 to the whole balance (`422`, `409 INSUFFICIENT_POINTS`). `request_id` is a UUID made by the client for one payout: repeating it returns the first payout with `200` and pays nothing; with other points or another driver it is `409 REQUEST_REUSED`. |
 | POST | `/admin/v1/bonus/awards/{id}/void` | `{reason}` → driver. Takes the points of one passenger back; the driver sees the reason. Idempotent. `409 POINTS_PAID` when the balance no longer holds them. |
 
 Driver object: `{id, phone?, user_id?, first_name, last_name, photo_url?, note, active, deleted,
-created_by, created_at, trips, passengers, balance, earned, paid, payable}`.
+created_by, created_at, trips, passengers, balance, earned, paid}`.
 
 Flags: `same_device` (both accounts signed in on one phone), `round_trip` (the way back with the same
 passenger within 24 h), `finished_early` (completed in under half of the planned time),

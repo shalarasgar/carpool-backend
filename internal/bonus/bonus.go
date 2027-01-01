@@ -14,8 +14,6 @@ const (
 	// PointsPerPassenger is what a completed trip earns for each passenger, however many
 	// seats the passenger booked.
 	PointsPerPassenger = 10
-	// PayoutStep is the smallest payout; every payout is a multiple of it.
-	PayoutStep = 40
 	// ManatPerPoint converts points into money.
 	ManatPerPoint = 1
 	// Currency is the currency of payouts.
@@ -61,18 +59,10 @@ type Balance struct {
 // Available is what the driver has now.
 func (b Balance) Available() int { return b.Earned - b.Paid }
 
-// Payable is the largest payout the balance allows.
-func (b Balance) Payable() int {
-	if b.Available() < PayoutStep {
-		return 0
-	}
-	return b.Available() / PayoutStep * PayoutStep
-}
-
-// CheckPayout tells whether points can be paid out of the balance.
+// CheckPayout tells whether points can be paid out of the balance: any number up to all of it.
 func (b Balance) CheckPayout(points int) error {
-	if points < PayoutStep || points%PayoutStep != 0 {
-		return &FieldError{Field: "points", Reason: "step"}
+	if points <= 0 {
+		return &FieldError{Field: "points", Reason: "positive"}
 	}
 	if points > b.Available() {
 		return ErrInsufficientPoints

@@ -30,12 +30,12 @@ func awardTripPoints(ctx context.Context, tx pgx.Tx, tripID string, now time.Tim
 	`, tripID, bonus.PointsPerPassenger, now); err != nil {
 		return dbErr("award trip points", err)
 	}
-	return nil
+	return confirmTripAwards(ctx, tx, tripID, now)
 }
 
 const bonusAwardsSelect = `
-	SELECT a.id::text, a.points, a.same_device, a.created_at, a.voided_at,
-	       COALESCE(a.voided_by_name, ''), COALESCE(a.void_reason, ''), b.seats,
+	SELECT a.id::text, a.points, a.same_device, a.created_at, a.confirmed_at, COALESCE(a.confirmed_by_name, ''),
+	       a.voided_at, COALESCE(a.voided_by_name, ''), COALESCE(a.void_reason, ''), b.seats,
 	       t.id::text, t.driver_id::text, t.departs_at, t.arrives_at, COALESCE(t.completed_at, a.created_at),
 	       lf.id::text, lf.name_tk, lf.name_ru, lf.name_en, lt.id::text, lt.name_tk, lt.name_ru, lt.name_en,
 	       u.id::text, u.first_name, u.last_name, COALESCE(u.photo_url, ''), COALESCE(u.phone, ''),
@@ -47,9 +47,13 @@ const bonusAwardsSelect = `
 	JOIN trips t ON t.id = a.trip_id
 	JOIN locations lf ON lf.id = t.from_location_id
 	JOIN locations lt ON lt.id = t.to_location_id
-	JOIN users u ON u.id = a.passenger_id
-	WHERE a.bonus_driver_id = $1::uuid
-	ORDER BY t.departs_at DESC, a.id`
+	JOIN users u ON u.id = a.passenger_id`
+
+// Which awards to load, for a (bonus_awards) and one argument.
+const (
+	awardsOfDriver = ` WHERE a.bonus_driver_id = $1::uuid`
+	awardsOfTrip   = ` WHERE a.trip_id = $1::uuid`
+)
 
 // trackKey names one participant of one trip.
 type trackKey struct{ tripID, userID string }
@@ -57,11 +61,16 @@ type trackKey struct{ tripID, userID string }
 // BonusAwards loads every award of a driver with the trip, the passenger and the locations of
 // both. A driver has at most a few hundred, and the review rules need all of them at once.
 func (db *AppDB) BonusAwards(ctx context.Context, driverID string) ([]bonus.Award, error) {
-	tracks, err := db.bonusTracks(ctx, driverID)
+	return bonusAwards(ctx, db.pool, awardsOfDriver, driverID)
+}
+
+// bonusAwards loads the awards that where selects by id, latest departure first.
+func bonusAwards(ctx context.Context, q dbtx, where, id string) ([]bonus.Award, error) {
+	tracks, err := bonusTracks(ctx, q, where, id)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.pool.Query(ctx, bonusAwardsSelect, driverID)
+	rows, err := q.Query(ctx, bonusAwardsSelect+where+` ORDER BY t.departs_at DESC, a.id`, id)
 	if err != nil {
 		return nil, dbErr("bonus awards", err)
 	}
@@ -76,15 +85,21 @@ func (db *AppDB) BonusAwards(ctx context.Context, driverID string) ([]bonus.Awar
 
 func scanBonusAward(row pgx.CollectableRow, tracks map[trackKey]bonus.Track) (bonus.Award, error) {
 	var a bonus.Award
+	var c bonus.Confirmation
 	var v bonus.Void
-	var voidedAt *time.Time
+	var confirmedAt, voidedAt *time.Time
 	var driverUserID string
 	t, p := &a.Trip, &a.Passenger
-	if err := row.Scan(&a.ID, &a.Points, &a.SameDevice, &a.CreatedAt, &voidedAt, &v.By, &v.Reason, &a.Seats,
+	if err := row.Scan(&a.ID, &a.Points, &a.SameDevice, &a.CreatedAt, &confirmedAt, &c.By,
+		&voidedAt, &v.By, &v.Reason, &a.Seats,
 		&t.ID, &driverUserID, &t.DepartsAt, &t.ArrivesAt, &t.CompletedAt,
 		&t.From.ID, &t.From.NameTK, &t.From.NameRU, &t.From.NameEN, &t.To.ID, &t.To.NameTK, &t.To.NameRU, &t.To.NameEN,
 		&p.ID, &p.FirstName, &p.LastName, &p.PhotoURL, &p.Phone, &p.Deleted, &p.OtherDrivers); err != nil {
 		return bonus.Award{}, err
+	}
+	if confirmedAt != nil {
+		c.At = *confirmedAt
+		a.Confirmed = &c
 	}
 	if voidedAt != nil {
 		v.At = *voidedAt
@@ -95,13 +110,13 @@ func scanBonusAward(row pgx.CollectableRow, tracks map[trackKey]bonus.Track) (bo
 	return a, nil
 }
 
-// bonusTracks loads the locations sent on a driver's awarded trips.
-func (db *AppDB) bonusTracks(ctx context.Context, driverID string) (map[trackKey]bonus.Track, error) {
-	rows, err := db.pool.Query(ctx, `
+// bonusTracks loads the locations sent on the trips of the awards that where selects by id.
+func bonusTracks(ctx context.Context, q dbtx, where, id string) (map[trackKey]bonus.Track, error) {
+	rows, err := q.Query(ctx, `
 		SELECT trip_id::text, user_id::text, stage, latitude, longitude, accuracy_m, is_mocked, recorded_at
 		FROM trip_checkins
-		WHERE trip_id IN (SELECT trip_id FROM bonus_awards WHERE bonus_driver_id = $1::uuid)
-	`, driverID)
+		WHERE trip_id IN (SELECT a.trip_id FROM bonus_awards a`+where+`)
+	`, id)
 	if err != nil {
 		return nil, dbErr("bonus locations", err)
 	}
@@ -164,7 +179,8 @@ func lockBonusBalance(ctx context.Context, tx pgx.Tx, driverID string) (bonus.Ba
 	}
 	// A separate statement, so it sees what the previous holder of the lock committed.
 	if err := tx.QueryRow(ctx, `
-		SELECT (SELECT COALESCE(SUM(points), 0) FROM bonus_awards WHERE bonus_driver_id = $1::uuid AND voided_at IS NULL)::int,
+		SELECT (SELECT COALESCE(SUM(points), 0) FROM bonus_awards
+		         WHERE bonus_driver_id = $1::uuid AND voided_at IS NULL AND confirmed_at IS NOT NULL)::int,
 		       (SELECT COALESCE(SUM(points), 0) FROM bonus_payouts WHERE bonus_driver_id = $1::uuid)::int
 	`, id).Scan(&b.Earned, &b.Paid); err != nil {
 		return b, dbErr("bonus balance", err)
@@ -207,43 +223,4 @@ func (db *AppDB) PayBonus(ctx context.Context, in bonus.PayoutInput, now time.Ti
 		return nil
 	})
 	return p, repeated, err
-}
-
-// VoidBonusAward takes the points of one award back and returns the driver's enrollment id.
-// changed is false when they had been taken back before.
-func (db *AppDB) VoidBonusAward(ctx context.Context, id, reason, by string, now time.Time) (driverID string, changed bool, err error) {
-	err = db.inTx(ctx, "void bonus award", func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT bonus_driver_id::text FROM bonus_awards WHERE id = $1::uuid`, id).Scan(&driverID)
-		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
-			return bonus.ErrNotFound
-		}
-		if err != nil {
-			return dbErr("award driver", err)
-		}
-		balance, err := lockBonusBalance(ctx, tx, driverID)
-		if err != nil {
-			return err
-		}
-		var points int
-		var voided bool
-		if err := tx.QueryRow(ctx, `
-			SELECT points, voided_at IS NOT NULL FROM bonus_awards WHERE id = $1::uuid
-		`, id).Scan(&points, &voided); err != nil {
-			return dbErr("read award", err)
-		}
-		if voided {
-			return nil
-		}
-		if err := balance.CheckVoid(points); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE bonus_awards SET voided_at = $2, voided_by_name = $3, void_reason = $4 WHERE id = $1::uuid
-		`, id, now, by, reason); err != nil {
-			return dbErr("void award", err)
-		}
-		changed = true
-		return nil
-	})
-	return driverID, changed, err
 }

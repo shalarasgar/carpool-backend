@@ -22,8 +22,10 @@ type BonusStore interface {
 	BonusAwards(ctx context.Context, driverID string) ([]bonus.Award, error)
 	BonusPayouts(ctx context.Context, driverID string) ([]bonus.Payout, error)
 	PayBonus(ctx context.Context, in bonus.PayoutInput, now time.Time) (bonus.Payout, bool, error)
+	ConfirmBonusAward(ctx context.Context, id, by string, now time.Time) (string, bool, error)
 	VoidBonusAward(ctx context.Context, id, reason, by string, now time.Time) (string, bool, error)
 	CheckinState(ctx context.Context, userID, tripID string) (bonus.CheckinState, error)
+	PassengerTrips(ctx context.Context, userID string, arriveAfter time.Time) ([]bonus.PassengerTrip, error)
 	SaveCheckin(ctx context.Context, userID, tripID string, c bonus.Checkin, now time.Time) error
 	DeleteCheckins(ctx context.Context, before time.Time) error
 }
@@ -109,17 +111,13 @@ func (s *Bonuses) reviewed(ctx context.Context, id string) ([]bonus.Award, error
 	return bonus.Review(awards, s.now()), nil
 }
 
-// Trips lists a driver's trips that brought points, newest first; suspiciousOnly leaves the
-// ones with a flag.
-func (s *Bonuses) Trips(ctx context.Context, id string, suspiciousOnly bool, page, limit int) ([]bonus.TripAwards, bool, error) {
+// Trips lists a driver's trips with passengers, newest first, narrowed by filter.
+func (s *Bonuses) Trips(ctx context.Context, id string, filter bonus.TripFilter, page, limit int) ([]bonus.TripAwards, bool, error) {
 	awards, err := s.reviewed(ctx, id)
 	if err != nil {
 		return nil, false, err
 	}
-	trips := bonus.ByTrip(awards)
-	if suspiciousOnly {
-		trips = bonus.OnlySuspicious(trips)
-	}
+	trips := filter.Apply(bonus.ByTrip(awards))
 	page, limit = pageBounds(page, limit)
 	items, more := bonus.Page(trips, page, limit)
 	return items, more, nil
@@ -161,6 +159,20 @@ func (s *Bonuses) Pay(ctx context.Context, a staff.Actor, in bonus.PayoutInput) 
 	}
 	in.PaidBy = a.Name
 	return s.store.PayBonus(ctx, in, s.now())
+}
+
+// Confirm counts the points of one award that waited for a review and returns the driver with the
+// new balance.
+func (s *Bonuses) Confirm(ctx context.Context, a staff.Actor, awardID string) (bonus.Driver, bool, error) {
+	if !ride.ValidID(awardID) {
+		return bonus.Driver{}, false, bonus.ErrNotFound
+	}
+	driverID, changed, err := s.store.ConfirmBonusAward(ctx, awardID, a.Name, s.now())
+	if err != nil {
+		return bonus.Driver{}, false, err
+	}
+	d, err := s.store.BonusDriver(ctx, driverID)
+	return d, changed, err
 }
 
 // Void takes the points of one award back and returns the driver with the new balance. The
@@ -234,6 +246,17 @@ func (s *Bonuses) CheckinState(ctx context.Context, userID, tripID string) (bonu
 		return bonus.CheckinState{}, bonus.ErrNotFound
 	}
 	return s.store.CheckinState(ctx, userID, tripID)
+}
+
+// PassengerCheckins tells the caller's phone which locations to send now, as a passenger, and which
+// trips ahead will ask for one.
+func (s *Bonuses) PassengerCheckins(ctx context.Context, userID string) (bonus.PassengerCheckins, error) {
+	now := s.now()
+	trips, err := s.store.PassengerTrips(ctx, userID, now.Add(-bonus.CheckinCloses))
+	if err != nil {
+		return bonus.PassengerCheckins{}, err
+	}
+	return bonus.SplitCheckins(trips, now), nil
 }
 
 // Checkin records where the caller is at a stage of a trip.

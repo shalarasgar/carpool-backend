@@ -23,6 +23,8 @@ type fakeBonus struct {
 	paid                    bonus.PayoutInput
 	awards                  []bonus.Award
 	payouts                 []bonus.Payout
+	trips                   []bonus.PassengerTrip
+	arriveAfter             time.Time
 	enrolled                bool
 	erasedBefore            time.Time
 	saved                   int
@@ -57,6 +59,16 @@ func (f *fakeBonus) PayBonus(_ context.Context, in bonus.PayoutInput, _ time.Tim
 func (f *fakeBonus) VoidBonusAward(_ context.Context, _, reason, by string, _ time.Time) (string, bool, error) {
 	f.reason, f.by = reason, by
 	return bonusDriverID, true, nil
+}
+
+func (f *fakeBonus) ConfirmBonusAward(_ context.Context, _, by string, _ time.Time) (string, bool, error) {
+	f.by = by
+	return bonusDriverID, true, nil
+}
+
+func (f *fakeBonus) PassengerTrips(_ context.Context, _ string, arriveAfter time.Time) ([]bonus.PassengerTrip, error) {
+	f.arriveAfter = arriveAfter
+	return f.trips, nil
 }
 
 func (f *fakeBonus) DeleteCheckins(_ context.Context, before time.Time) error {
@@ -120,7 +132,7 @@ func TestBonusMineIsForEnrolledDriversOnly(t *testing.T) {
 		t.Fatalf("outsider history = %v", err)
 	}
 	store.enrolled = true
-	store.awards = []bonus.Award{{ID: "a", Points: 10, Trip: bonus.Trip{ID: bonusTripID}}}
+	store.awards = []bonus.Award{{ID: "a", Points: 10, Confirmed: &bonus.Confirmation{}, Trip: bonus.Trip{ID: bonusTripID}}}
 	store.payouts = []bonus.Payout{{ID: "p", CreatedAt: time.Now()}}
 	items, more, err := s.MyHistory(ctx, "user", 1, 1)
 	if err != nil || !more || len(items) != 1 || items[0].Payout == nil {
@@ -147,11 +159,11 @@ func TestBonusTripsFilterSuspicious(t *testing.T) {
 	}}
 	s := NewBonuses(store, nil)
 	s.now = func() time.Time { return now }
-	all, _, err := s.Trips(context.Background(), bonusDriverID, false, 1, 20)
+	all, _, err := s.Trips(context.Background(), bonusDriverID, bonus.TripsAll, 1, 20)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("all = %v %v", all, err)
 	}
-	odd, _, err := s.Trips(context.Background(), bonusDriverID, true, 1, 20)
+	odd, _, err := s.Trips(context.Background(), bonusDriverID, bonus.TripsSuspicious, 1, 20)
 	if err != nil || len(odd) != 1 || odd[0].Trip.ID != "odd" {
 		t.Fatalf("suspicious = %v %v", odd, err)
 	}
@@ -176,5 +188,29 @@ func TestBonusCheckinRejectsBadValuesBeforeTheStore(t *testing.T) {
 	}
 	if err := s.Checkin(ctx, "user", bonusTripID, bonus.Checkin{Stage: bonus.StageStart}); err != nil || store.saved != 1 {
 		t.Fatalf("saved = %d %v", store.saved, err)
+	}
+}
+
+func TestBonusConfirmAndPassengerCheckins(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	store := &fakeBonus{trips: []bonus.PassengerTrip{
+		{TripID: "now", PickupAt: now.Add(-time.Minute)}, {TripID: "ahead", PickupAt: now.Add(time.Hour)},
+	}}
+	s := NewBonuses(store, nil)
+	s.now = func() time.Time { return now }
+	ctx := context.Background()
+	if _, _, err := s.Confirm(ctx, staff.Actor{Name: "Shalar"}, "nope"); !errors.Is(err, bonus.ErrNotFound) {
+		t.Fatalf("bad id = %v", err)
+	}
+	if d, changed, err := s.Confirm(ctx, staff.Actor{Name: "Shalar"}, bonusTripID); err != nil || !changed || d.ID != bonusDriverID || store.by != "Shalar" {
+		t.Fatalf("confirm = %+v %v %v by %q", d, changed, err, store.by)
+	}
+	got, err := s.PassengerCheckins(ctx, "user")
+	if err != nil || len(got.Due) != 1 || got.Due[0].TripID != "now" || len(got.Upcoming) != 1 || got.Upcoming[0] != "ahead" {
+		t.Fatalf("checkins = %+v %v", got, err)
+	}
+	if !store.arriveAfter.Equal(now.Add(-bonus.CheckinCloses)) {
+		t.Fatalf("trips since %v", store.arriveAfter)
 	}
 }

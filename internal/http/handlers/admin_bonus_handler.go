@@ -79,9 +79,9 @@ func (h AdminBonus) UpdateDriver(w http.ResponseWriter, r *http.Request) {
 	httperr.WriteJSON(w, http.StatusOK, toBonusDriver(d))
 }
 
-// Trips serves GET /admin/v1/bonus/drivers/{id}/trips?suspicious=true&page=&limit=.
+// Trips serves GET /admin/v1/bonus/drivers/{id}/trips?filter=pending|suspicious&page=&limit=.
 func (h AdminBonus) Trips(w http.ResponseWriter, r *http.Request) {
-	list, more, err := h.Service.Trips(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("suspicious") == "true",
+	list, more, err := h.Service.Trips(r.Context(), chi.URLParam(r, "id"), bonus.TripFilter(r.URL.Query().Get("filter")),
 		queryInt(r, "page", 1), queryInt(r, "limit", 20))
 	if err != nil {
 		writeRideErr(w, r, h.Logger, err)
@@ -134,6 +134,20 @@ func (h AdminBonus) Pay(w http.ResponseWriter, r *http.Request) {
 	audit(h.Audit, r, staff.Entry{Action: staff.ActionBonusPayout, Target: id,
 		Note: fmt.Sprintf("%d points, %d %s", p.Points, p.Amount, p.Currency)})
 	httperr.WriteJSON(w, http.StatusCreated, toBonusPayout(p))
+}
+
+// Confirm serves POST /admin/v1/bonus/awards/{id}/confirm → driver with the new balance.
+func (h AdminBonus) Confirm(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	d, changed, err := h.Service.Confirm(r.Context(), middleware.StaffFrom(r.Context()), id)
+	if err != nil {
+		writeRideErr(w, r, h.Logger, err)
+		return
+	}
+	if changed {
+		audit(h.Audit, r, staff.Entry{Action: staff.ActionBonusConfirm, TargetUserID: d.UserID, Target: id})
+	}
+	httperr.WriteJSON(w, http.StatusOK, toBonusDriver(d))
 }
 
 // Void serves POST /admin/v1/bonus/awards/{id}/void: {reason} → driver with the new balance.

@@ -11,11 +11,20 @@ type TripAwards struct {
 	Awards []Award
 }
 
-// Points is what the trip brought, without points taken back.
+// Points is what the trip brought: confirmed points only.
 func (t TripAwards) Points() int {
 	sum := 0
 	for _, a := range t.Awards {
 		sum += a.Counted()
+	}
+	return sum
+}
+
+// Pending is the points of the trip that wait for a review.
+func (t TripAwards) Pending() int {
+	sum := 0
+	for _, a := range t.Awards {
+		sum += a.Pending()
 	}
 	return sum
 }
@@ -41,9 +50,28 @@ func ByTrip(awards []Award) []TripAwards {
 	return out
 }
 
-// OnlySuspicious keeps the trips with a flagged award.
-func OnlySuspicious(trips []TripAwards) []TripAwards {
-	return slices.DeleteFunc(slices.Clone(trips), func(t TripAwards) bool { return !t.Suspicious() })
+// TripFilter narrows a list of trips.
+type TripFilter string
+
+// Trip filters.
+const (
+	TripsAll        TripFilter = ""
+	TripsPending    TripFilter = "pending"
+	TripsSuspicious TripFilter = "suspicious"
+)
+
+// Apply keeps the trips that match the filter. An unknown filter keeps all.
+func (f TripFilter) Apply(trips []TripAwards) []TripAwards {
+	return slices.DeleteFunc(slices.Clone(trips), func(t TripAwards) bool {
+		switch f {
+		case TripsPending:
+			return t.Pending() == 0
+		case TripsSuspicious:
+			return !t.Suspicious()
+		default:
+			return false
+		}
+	})
 }
 
 // Rider is a passenger's whole history with one driver.
@@ -51,6 +79,7 @@ type Rider struct {
 	Passenger   Passenger
 	Trips       int
 	Points      int
+	Pending     int
 	Flagged     int
 	FirstTripAt time.Time
 	LastTripAt  time.Time
@@ -81,6 +110,7 @@ func ByPassenger(awards []Award) []Rider {
 func (r *Rider) add(a Award) {
 	r.Trips++
 	r.Points += a.Counted()
+	r.Pending += a.Pending()
 	if len(a.Flags) > 0 {
 		r.Flagged++
 	}

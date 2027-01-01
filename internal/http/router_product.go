@@ -106,6 +106,7 @@ func mountBonus(r chi.Router, deps Deps, logger *slog.Logger) {
 	r.Get("/me/bonus", b.Mine)
 	r.Get("/me/bonus/history", b.History)
 	r.Get("/me/bonus/trips/{id}", b.Trip)
+	r.Get("/me/checkins", b.PassengerCheckins)
 	r.Get("/trips/{id}/checkin", b.CheckinState)
 	r.Post("/trips/{id}/checkin", b.Checkin)
 }

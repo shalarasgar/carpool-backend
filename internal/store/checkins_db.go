@@ -41,13 +41,29 @@ func (db *AppDB) CheckinState(ctx context.Context, userID, tripID string) (bonus
 }
 
 // SaveCheckin keeps the first location a participant sends for a stage; a repeat changes
-// nothing. A trip that does not ask for locations refuses them, so none are kept needlessly.
+// nothing. A trip that does not ask for locations refuses them, so none are kept needlessly. The
+// driver's start tells the passengers that the trip began; a location that arrives after the trip
+// may confirm its points.
 func (db *AppDB) SaveCheckin(ctx context.Context, userID, tripID string, c bonus.Checkin, now time.Time) error {
 	if err := linkBonusDrivers(ctx, db.pool); err != nil {
 		return err
 	}
+	return db.inTx(ctx, "save checkin", func(tx pgx.Tx) error {
+		if err := insertCheckin(ctx, tx, userID, tripID, c, now); err != nil {
+			return err
+		}
+		if err := notifyStarted(ctx, tx, now); err != nil {
+			return err
+		}
+		return confirmTripAwards(ctx, tx, tripID, now)
+	})
+}
+
+// insertCheckin checks and keeps one location. It locks the trip, like its completion does, so two
+// locations that arrive together are reviewed one after the other.
+func insertCheckin(ctx context.Context, tx pgx.Tx, userID, tripID string, c bonus.Checkin, now time.Time) error {
 	var departs, arrives time.Time
-	err := db.pool.QueryRow(ctx, checkinTripSelect, tripID, userID).Scan(&departs, &arrives)
+	err := tx.QueryRow(ctx, checkinTripSelect+` FOR NO KEY UPDATE OF t`, tripID, userID).Scan(&departs, &arrives)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bonus.ErrCheckinClosed
 	}
@@ -57,7 +73,7 @@ func (db *AppDB) SaveCheckin(ctx context.Context, userID, tripID string, c bonus
 	if err := c.CheckTime(departs, arrives, now); err != nil {
 		return err
 	}
-	if _, err := db.pool.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO trip_checkins (trip_id, user_id, stage, latitude, longitude, accuracy_m, is_mocked, recorded_at, received_at)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (trip_id, user_id, stage) DO NOTHING

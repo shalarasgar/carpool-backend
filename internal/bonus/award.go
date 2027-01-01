@@ -86,6 +86,23 @@ type Void struct {
 	At     time.Time
 }
 
+// Confirmation is when and by whom points were accepted. By is empty when the locations of both
+// confirmed them without staff.
+type Confirmation struct {
+	By string
+	At time.Time
+}
+
+// Status is where an award stands.
+type Status string
+
+// Statuses of an award.
+const (
+	StatusPending   Status = "pending"
+	StatusConfirmed Status = "confirmed"
+	StatusVoid      Status = "void"
+)
+
 // Award is the points of one passenger on one trip. Ordinal and Flags are set by Review.
 type Award struct {
 	ID         string
@@ -95,18 +112,44 @@ type Award struct {
 	Points     int
 	SameDevice bool
 	CreatedAt  time.Time
+	Confirmed  *Confirmation
 	Void       *Void
 	// Ordinal is which trip of this passenger with this driver it is, from 1.
 	Ordinal int
 	Flags   []Flag
 }
 
-// Counted is the points the driver really gets: none once they were taken back.
-func (a Award) Counted() int {
-	if a.Void != nil {
+// Status tells whether the points count, wait for a review or were taken back.
+func (a Award) Status() Status {
+	switch {
+	case a.Void != nil:
+		return StatusVoid
+	case a.Confirmed != nil:
+		return StatusConfirmed
+	default:
+		return StatusPending
+	}
+}
+
+// Counted is the points the driver really gets: none while they wait or once taken back.
+func (a Award) Counted() int { return a.pointsIf(StatusConfirmed) }
+
+// Pending is the points that wait for a review.
+func (a Award) Pending() int { return a.pointsIf(StatusPending) }
+
+func (a Award) pointsIf(s Status) int {
+	if a.Status() != s {
 		return 0
 	}
 	return a.Points
+}
+
+// ConfirmsItself reports whether the points need no review: both sent both locations, those fit
+// a shared ride, and nothing else speaks against it. Riding often with one driver is no reason to
+// wait, because repeat passengers are paid like new ones.
+func (a Award) ConfirmsItself() bool {
+	return !a.SameDevice && !a.Passenger.Deleted && !a.Trip.finishedEarly() &&
+		len(locationFlags(a.Trip.Driver, a.Passenger.Track)) == 0
 }
 
 // Review numbers a driver's awards per passenger and flags the ones to look at. awards must

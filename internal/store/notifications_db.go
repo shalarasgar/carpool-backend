@@ -156,6 +156,7 @@ func (db *AppDB) MarkNotificationsRead(ctx context.Context, userID string, ids [
 //   - a bookable trip that departed becomes in_progress and its pending bookings expire;
 //   - an in-progress trip past arrival plus grace becomes completed (or expired when it
 //     never had an approved passenger);
+//   - passengers of an enrolled driver hear that their trip has started;
 //   - drivers and approved passengers get one reminder before departure.
 func (db *AppDB) TripLifecycle(ctx context.Context, now time.Time, grace, remindBefore time.Duration) error {
 	if err := db.eachDueTrip(ctx, `
@@ -187,6 +188,14 @@ func (db *AppDB) TripLifecycle(ctx context.Context, now time.Time, grace, remind
 	}); err != nil {
 		return err
 	}
+	if err := db.inTx(ctx, "trip started", func(tx pgx.Tx) error { return notifyStarted(ctx, tx, now) }); err != nil {
+		return err
+	}
+	return db.remindTrips(ctx, now, remindBefore)
+}
+
+// remindTrips sends the reminder of trips that depart within remindBefore, once per trip.
+func (db *AppDB) remindTrips(ctx context.Context, now time.Time, remindBefore time.Duration) error {
 	return db.eachDueTrip(ctx, `
 		SELECT t.id::text FROM trips t
 		WHERE t.status IN ('active', 'full') AND t.departs_at > $1 AND t.departs_at <= $2

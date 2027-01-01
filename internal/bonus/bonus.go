@@ -31,6 +31,8 @@ var (
 	ErrInsufficientPoints = errors.New("bonus: not enough points")
 	// ErrPointsPaid means the points were paid out already, so they cannot be taken back.
 	ErrPointsPaid = errors.New("bonus: points already paid out")
+	// ErrAwardVoided means the points were taken back, so they cannot be confirmed.
+	ErrAwardVoided = errors.New("bonus: points taken back")
 	// ErrRequestReused means a payout request id was used for a different payout.
 	ErrRequestReused = errors.New("bonus: request id reused")
 	// ErrCheckinClosed means the trip does not accept a location for this stage now.
@@ -50,10 +52,12 @@ func (e *FieldError) Error() string { return e.Field + ": " + e.Reason }
 // Is makes a FieldError match ErrValidation.
 func (e *FieldError) Is(target error) bool { return target == ErrValidation }
 
-// Balance is a driver's points. Earned leaves out points taken back.
+// Balance is a driver's points. Earned counts confirmed points only; Pending waits for a
+// review and cannot be paid out.
 type Balance struct {
-	Earned int
-	Paid   int
+	Earned  int
+	Paid    int
+	Pending int
 }
 
 // Available is what the driver has now.
@@ -70,8 +74,8 @@ func (b Balance) CheckPayout(points int) error {
 	return nil
 }
 
-// CheckVoid tells whether an award of points can be taken back. Points that were paid out
-// already stay: the balance never goes below zero.
+// CheckVoid tells whether a confirmed award of points can be taken back. Points that were paid
+// out already stay: the balance never goes below zero.
 func (b Balance) CheckVoid(points int) error {
 	if points > b.Available() {
 		return ErrPointsPaid

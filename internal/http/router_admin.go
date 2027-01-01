@@ -135,5 +135,6 @@ func mountAdminBonus(r chi.Router, deps Deps, logger *slog.Logger, rec handlers.
 	r.Get("/bonus/drivers/{id}/passengers", b.Passengers)
 	r.Get("/bonus/drivers/{id}/operations", b.Operations)
 	r.Post("/bonus/drivers/{id}/payouts", b.Pay)
+	r.Post("/bonus/awards/{id}/confirm", b.Confirm)
 	r.Post("/bonus/awards/{id}/void", b.Void)
 }

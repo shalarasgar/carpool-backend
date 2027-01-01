@@ -32,7 +32,7 @@ func (h Bonus) Mine(w http.ResponseWriter, r *http.Request) {
 	}
 	httperr.WriteJSON(w, http.StatusOK, map[string]any{
 		"enrolled": true, "active": d.Active, "balance": d.Balance.Available(), "earned": d.Balance.Earned,
-		"paid": d.Balance.Paid, "points_per_passenger": bonus.PointsPerPassenger,
+		"paid": d.Balance.Paid, "pending": d.Balance.Pending, "points_per_passenger": bonus.PointsPerPassenger,
 	})
 }
 
@@ -67,6 +67,16 @@ func (h Bonus) CheckinState(w http.ResponseWriter, r *http.Request) {
 	httperr.WriteJSON(w, http.StatusOK, map[string]any{
 		"required": s.Required, "start_done": s.StartDone, "end_done": s.EndDone,
 	})
+}
+
+// PassengerCheckins serves GET /v1/me/checkins → {due: [{trip_id, stage}], upcoming: [trip_id]}.
+func (h Bonus) PassengerCheckins(w http.ResponseWriter, r *http.Request) {
+	c, err := h.Service.PassengerCheckins(r.Context(), middleware.UserFrom(r.Context()))
+	if err != nil {
+		writeRideErr(w, r, h.Logger, err)
+		return
+	}
+	httperr.WriteJSON(w, http.StatusOK, map[string]any{"due": mapList(c.Due, toDueCheckin), "upcoming": c.Upcoming})
 }
 
 type checkinRequest struct {

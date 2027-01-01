@@ -27,13 +27,14 @@ type bonusDriverDTO struct {
 	Balance    int       `json:"balance"`
 	Earned     int       `json:"earned"`
 	Paid       int       `json:"paid"`
+	Pending    int       `json:"pending"`
 }
 
 func toBonusDriver(d bonus.Driver) bonusDriverDTO {
 	return bonusDriverDTO{ID: d.ID, Phone: d.Phone, UserID: d.UserID, FirstName: d.FirstName, LastName: d.LastName,
 		PhotoURL: d.PhotoURL, Note: d.Note, Active: d.Active, Deleted: d.Deleted, CreatedBy: d.CreatedBy,
 		CreatedAt: d.CreatedAt, Trips: d.Trips, Passengers: d.Passengers, Balance: d.Balance.Available(),
-		Earned: d.Balance.Earned, Paid: d.Balance.Paid}
+		Earned: d.Balance.Earned, Paid: d.Balance.Paid, Pending: d.Balance.Pending}
 }
 
 type bonusVoidDTO struct {
@@ -92,6 +93,7 @@ type bonusAwardDTO struct {
 	Passenger bonusPassengerDTO `json:"passenger"`
 	Seats     int               `json:"seats"`
 	Points    int               `json:"points"`
+	Status    bonus.Status      `json:"status"`
 	Ordinal   int               `json:"ordinal"`
 	Flags     []bonus.Flag      `json:"flags"`
 	Track     bonusTrackDTO     `json:"track"`
@@ -99,7 +101,7 @@ type bonusAwardDTO struct {
 }
 
 func toBonusAward(a bonus.Award) bonusAwardDTO {
-	d := bonusAwardDTO{ID: a.ID, Passenger: toBonusPassenger(a.Passenger), Seats: a.Seats, Points: a.Points,
+	d := bonusAwardDTO{ID: a.ID, Passenger: toBonusPassenger(a.Passenger), Seats: a.Seats, Points: a.Points, Status: a.Status(),
 		Ordinal: a.Ordinal, Flags: a.Flags, Track: toBonusTrack(a.Passenger.Track)}
 	if d.Flags == nil {
 		d.Flags = []bonus.Flag{}
@@ -119,11 +121,13 @@ type bonusTripDTO struct {
 	CompletedAt time.Time   `json:"completed_at"`
 	Passengers  int         `json:"passengers"`
 	Points      int         `json:"points"`
+	Pending     int         `json:"pending"`
 }
 
 func toBonusTrip(t bonus.TripAwards) bonusTripDTO {
 	return bonusTripDTO{ID: t.Trip.ID, From: toPlace(t.Trip.From), To: toPlace(t.Trip.To), DepartsAt: t.Trip.DepartsAt,
-		ArrivesAt: t.Trip.ArrivesAt, CompletedAt: t.Trip.CompletedAt, Passengers: len(t.Awards), Points: t.Points()}
+		ArrivesAt: t.Trip.ArrivesAt, CompletedAt: t.Trip.CompletedAt, Passengers: len(t.Awards), Points: t.Points(),
+		Pending: t.Pending()}
 }
 
 type adminBonusTripDTO struct {
@@ -141,6 +145,7 @@ type bonusRiderSumDTO struct {
 	Passenger   bonusPassengerDTO `json:"passenger"`
 	Trips       int               `json:"trips"`
 	Points      int               `json:"points"`
+	Pending     int               `json:"pending"`
 	Flagged     int               `json:"flagged"`
 	FirstTripAt time.Time         `json:"first_trip_at"`
 	LastTripAt  time.Time         `json:"last_trip_at"`
@@ -148,7 +153,7 @@ type bonusRiderSumDTO struct {
 
 func toBonusRiderSum(r bonus.Rider) bonusRiderSumDTO {
 	return bonusRiderSumDTO{Passenger: toBonusPassenger(r.Passenger), Trips: r.Trips, Points: r.Points,
-		Flagged: r.Flagged, FirstTripAt: r.FirstTripAt, LastTripAt: r.LastTripAt}
+		Pending: r.Pending, Flagged: r.Flagged, FirstTripAt: r.FirstTripAt, LastTripAt: r.LastTripAt}
 }
 
 // bonusPayoutDTO leaves PaidBy out for the driver.
@@ -212,14 +217,23 @@ type bonusRiderDTO struct {
 	Deleted    bool   `json:"deleted"`
 	Seats      int    `json:"seats"`
 	Points     int    `json:"points"`
+	Pending    int    `json:"pending"`
 	VoidReason string `json:"void_reason,omitempty"`
 }
 
 func toBonusRider(a bonus.Award) bonusRiderDTO {
 	d := bonusRiderDTO{ID: a.Passenger.ID, FirstName: a.Passenger.FirstName, LastName: a.Passenger.LastName,
-		PhotoURL: a.Passenger.PhotoURL, Deleted: a.Passenger.Deleted, Seats: a.Seats, Points: a.Counted()}
+		PhotoURL: a.Passenger.PhotoURL, Deleted: a.Passenger.Deleted, Seats: a.Seats, Points: a.Counted(),
+		Pending: a.Pending()}
 	if a.Void != nil {
 		d.VoidReason = a.Void.Reason
 	}
 	return d
 }
+
+type dueCheckinDTO struct {
+	TripID string      `json:"trip_id"`
+	Stage  bonus.Stage `json:"stage"`
+}
+
+func toDueCheckin(c bonus.DueCheckin) dueCheckinDTO { return dueCheckinDTO(c) }

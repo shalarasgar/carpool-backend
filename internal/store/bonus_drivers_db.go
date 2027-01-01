@@ -35,20 +35,21 @@ const bonusDriverSelect = `
 	SELECT d.id::text, COALESCE(u.phone, d.phone, ''), COALESCE(d.user_id::text, ''),
 	       COALESCE(u.first_name, ''), COALESCE(u.last_name, ''), COALESCE(u.photo_url, ''),
 	       d.note, d.is_active, u.deleted_at IS NOT NULL, d.created_by_name, d.created_at,
-	       l.trips, l.passengers, l.earned,
+	       l.trips, l.passengers, l.earned, l.pending,
 	       (SELECT COALESCE(SUM(p.points), 0) FROM bonus_payouts p WHERE p.bonus_driver_id = d.id)::int
 	FROM bonus_drivers d
 	LEFT JOIN users u ON u.id = d.user_id
 	CROSS JOIN LATERAL (
 		SELECT COUNT(DISTINCT a.trip_id)::int AS trips, COUNT(DISTINCT a.passenger_id)::int AS passengers,
-		       COALESCE(SUM(a.points) FILTER (WHERE a.voided_at IS NULL), 0)::int AS earned
+		       COALESCE(SUM(a.points) FILTER (WHERE a.voided_at IS NULL AND a.confirmed_at IS NOT NULL), 0)::int AS earned,
+		       COALESCE(SUM(a.points) FILTER (WHERE a.voided_at IS NULL AND a.confirmed_at IS NULL), 0)::int AS pending
 		FROM bonus_awards a WHERE a.bonus_driver_id = d.id
 	) l`
 
 func scanBonusDriver(row pgx.Row) (bonus.Driver, error) {
 	var d bonus.Driver
 	err := row.Scan(&d.ID, &d.Phone, &d.UserID, &d.FirstName, &d.LastName, &d.PhotoURL, &d.Note, &d.Active,
-		&d.Deleted, &d.CreatedBy, &d.CreatedAt, &d.Trips, &d.Passengers, &d.Balance.Earned, &d.Balance.Paid)
+		&d.Deleted, &d.CreatedBy, &d.CreatedAt, &d.Trips, &d.Passengers, &d.Balance.Earned, &d.Balance.Pending, &d.Balance.Paid)
 	return d, err
 }
 

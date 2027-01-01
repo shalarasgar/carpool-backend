@@ -46,6 +46,7 @@ var rideErrors = []struct {
 	{bonus.ErrNotFound, http.StatusNotFound, "NOT_FOUND"},
 	{bonus.ErrAlreadyEnrolled, http.StatusConflict, "ALREADY_ENROLLED"},
 	{bonus.ErrInsufficientPoints, http.StatusConflict, "INSUFFICIENT_POINTS"},
+	{bonus.ErrAwardVoided, http.StatusConflict, "AWARD_VOIDED"},
 	{bonus.ErrPointsPaid, http.StatusConflict, "POINTS_PAID"},
 	{bonus.ErrRequestReused, http.StatusConflict, "REQUEST_REUSED"},
 	{bonus.ErrCheckinClosed, http.StatusConflict, "CHECKIN_CLOSED"},

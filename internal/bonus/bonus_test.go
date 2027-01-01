@@ -26,7 +26,7 @@ func ridden(departs time.Time) Track {
 // award is an honest award: a full trip, both locations, a passenger who also rides with others.
 func award(id, passenger string, from, to Place, departs time.Time) Award {
 	return Award{
-		ID: id, Points: PointsPerPassenger, Seats: 1, CreatedAt: departs.Add(5 * time.Hour),
+		ID: id, Points: PointsPerPassenger, Seats: 1, Confirmed: &Confirmation{}, CreatedAt: departs.Add(5 * time.Hour),
 		Trip: Trip{ID: "trip-" + id, From: from, To: to, DepartsAt: departs, ArrivesAt: departs.Add(5 * time.Hour),
 			CompletedAt: departs.Add(5 * time.Hour), Driver: ridden(departs)},
 		Passenger: Passenger{ID: passenger, OtherDrivers: 1, Track: ridden(departs)},
@@ -177,6 +177,89 @@ func TestReviewIgnoresErasedLocations(t *testing.T) {
 	}
 }
 
+func TestConfirmsItself(t *testing.T) {
+	t.Parallel()
+	if a := award("a", "oraz", ashgabat, mary, dayOne); !a.ConfirmsItself() {
+		t.Fatal("an honest ride waits for a review")
+	}
+	for name, change := range map[string]func(a *Award){
+		"one phone":           func(a *Award) { a.SameDevice = true },
+		"account erased":      func(a *Award) { a.Passenger.Deleted = true },
+		"finished early":      func(a *Award) { a.Trip.CompletedAt = a.Trip.DepartsAt.Add(time.Hour) },
+		"passenger sent none": func(a *Award) { a.Passenger.Track = Track{} },
+		"driver sent no end":  func(a *Award) { a.Trip.Driver.End = nil },
+		"passenger at home": func(a *Award) {
+			a.Passenger.Track.End = at(StageEnd, 37.95, 58.38, a.Trip.CompletedAt)
+		},
+		"fake location": func(a *Award) {
+			start := *a.Trip.Driver.Start
+			start.Mocked = true
+			a.Trip.Driver.Start = &start
+		},
+	} {
+		a := award("a", "oraz", ashgabat, mary, dayOne)
+		change(&a)
+		if a.ConfirmsItself() {
+			t.Errorf("%s: confirmed without a review", name)
+		}
+	}
+}
+
+func TestStatusAndFilters(t *testing.T) {
+	t.Parallel()
+	ok := award("a", "oraz", ashgabat, mary, dayOne)
+	waiting := award("b", "ayna", ashgabat, mary, dayOne)
+	waiting.Confirmed = nil
+	gone := award("c", "batyr", ashgabat, mary, dayOne)
+	gone.Void = &Void{Reason: "fake"}
+	for _, c := range []struct {
+		award            Award
+		status           Status
+		counted, pending int
+	}{{ok, StatusConfirmed, 10, 0}, {waiting, StatusPending, 0, 10}, {gone, StatusVoid, 0, 0}} {
+		if c.award.Status() != c.status || c.award.Counted() != c.counted || c.award.Pending() != c.pending {
+			t.Errorf("%s = %s %d %d", c.award.ID, c.award.Status(), c.award.Counted(), c.award.Pending())
+		}
+	}
+	trips := ByTrip([]Award{ok, waiting, gone})
+	if got := TripsPending.Apply(trips); len(got) != 1 || got[0].Trip.ID != "trip-b" {
+		t.Fatalf("pending = %+v", got)
+	}
+	if got := TripsAll.Apply(trips); len(got) != 3 {
+		t.Fatalf("all = %+v", got)
+	}
+}
+
+func TestDueCheckins(t *testing.T) {
+	t.Parallel()
+	pickup := dayOne
+	for name, c := range map[string]struct {
+		trip PassengerTrip
+		now  time.Time
+		want Stage
+	}{
+		"an hour before":               {PassengerTrip{PickupAt: pickup}, pickup.Add(-time.Hour), ""},
+		"the driver started early":     {PassengerTrip{PickupAt: pickup, Started: true}, pickup.Add(-time.Hour), StageStart},
+		"time to get in":               {PassengerTrip{PickupAt: pickup}, pickup, StageStart},
+		"start sent, still on the way": {PassengerTrip{PickupAt: pickup, StartDone: true}, pickup.Add(time.Hour), ""},
+		"completed":                    {PassengerTrip{PickupAt: pickup, StartDone: true, Completed: true}, pickup.Add(time.Hour), StageEnd},
+		"completed, start missed":      {PassengerTrip{PickupAt: pickup, Completed: true}, pickup.Add(time.Hour), StageEnd},
+		"all sent":                     {PassengerTrip{PickupAt: pickup, StartDone: true, EndDone: true, Completed: true}, pickup.Add(time.Hour), ""},
+	} {
+		stage, due := c.trip.Due(c.now)
+		if due != (c.want != "") || (due && stage != c.want) {
+			t.Errorf("%s = %q %v, want %q", name, stage, due, c.want)
+		}
+	}
+	got := SplitCheckins([]PassengerTrip{
+		{TripID: "ahead", PickupAt: pickup.Add(time.Hour)}, {TripID: "riding", PickupAt: pickup, StartDone: true},
+		{TripID: "now", PickupAt: pickup},
+	}, pickup)
+	if len(got.Due) != 1 || got.Due[0].TripID != "now" || !slices.Equal(got.Upcoming, []string{"ahead"}) {
+		t.Fatalf("split = %+v", got)
+	}
+}
+
 func TestHistoryAndOperations(t *testing.T) {
 	t.Parallel()
 	first := award("a", "oraz", ashgabat, mary, dayOne)
@@ -243,7 +326,7 @@ func TestCheckinRules(t *testing.T) {
 		{"start a day before", StageStart, dayOne.Add(-24 * time.Hour), dayOne.Add(-24 * time.Hour), ErrCheckinClosed},
 		{"end before departure", StageEnd, dayOne.Add(-time.Minute), dayOne.Add(-time.Minute), ErrCheckinClosed},
 		{"end sent late", StageEnd, arrives, arrives.Add(24 * time.Hour), nil},
-		{"end sent too late", StageEnd, arrives, arrives.Add(checkinCloses + time.Hour), ErrCheckinClosed},
+		{"end sent too late", StageEnd, arrives, arrives.Add(CheckinCloses + time.Hour), ErrCheckinClosed},
 		{"clock ahead", StageEnd, arrives.Add(time.Hour), arrives, ErrCheckinClosed},
 	}
 	for _, c := range cases {

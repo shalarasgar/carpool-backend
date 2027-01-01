@@ -218,7 +218,7 @@ func TestEveryNotificationTypeHasText(t *testing.T) {
 	for _, typ := range []ride.NotificationType{
 		ride.NoteBookingRequested, ride.NoteBookingApproved, ride.NoteBookingRejected, ride.NoteBookingCancelledP,
 		ride.NoteBookingCancelledD, ride.NoteBookingExpired, ride.NoteTripCancelled, ride.NoteTripUpdated,
-		ride.NoteTripReminder, ride.NoteTripCompleted, ride.NoteReviewReceived,
+		ride.NoteTripReminder, ride.NoteTripStarted, ride.NoteTripCompleted, ride.NoteReviewReceived,
 	} {
 		if _, ok := texts[typ]; !ok {
 			t.Errorf("no push text for %s", typ)

@@ -18,6 +18,7 @@ const (
 	NoteTripCancelled     NotificationType = "trip_cancelled"
 	NoteTripUpdated       NotificationType = "trip_updated"
 	NoteTripReminder      NotificationType = "trip_reminder"
+	NoteTripStarted       NotificationType = "trip_started"
 	NoteTripCompleted     NotificationType = "trip_completed"
 	NoteReviewReceived    NotificationType = "review_received"
 	// NoteNews is a staff broadcast. Unlike the other types its text comes from the

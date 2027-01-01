@@ -58,6 +58,20 @@ func bonusBalance(t *testing.T, db *AppDB, id string) bonus.Balance {
 	return d.Balance
 }
 
+// confirmAll accepts every waiting award of an enrollment, as staff would.
+func confirmAll(t *testing.T, db *AppDB, id string) {
+	t.Helper()
+	awards, err := db.BonusAwards(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range awards {
+		if _, _, err := db.ConfirmBonusAward(context.Background(), a.ID, "Shalar", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestBonusPointsForEnrolledDriversOnly(t *testing.T) {
 	db := integrationDB(t)
 	ctx := context.Background()
@@ -68,12 +82,12 @@ func TestBonusPointsForEnrolledDriversOnly(t *testing.T) {
 
 	ridePast(t, db, driver, p1) // before enrollment: never counted
 	id := enroll(t, db, phone)
-	if b := bonusBalance(t, db, id); b.Earned != 0 {
+	if b := bonusBalance(t, db, id); b.Earned != 0 || b.Pending != 0 {
 		t.Fatalf("points for a trip before enrollment: %+v", b)
 	}
 	trip := ridePast(t, db, driver, p1, p2)
 	ridePast(t, db, outsider, p1)
-	if b := bonusBalance(t, db, id); b.Earned != 2*bonus.PointsPerPassenger {
+	if b := bonusBalance(t, db, id); b.Pending != 2*bonus.PointsPerPassenger {
 		t.Fatalf("balance = %+v", b)
 	}
 	// Completing again gives nothing more, and a repeat passenger is paid on the next trip.
@@ -81,7 +95,7 @@ func TestBonusPointsForEnrolledDriversOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	ridePast(t, db, driver, p1)
-	if b := bonusBalance(t, db, id); b.Earned != 3*bonus.PointsPerPassenger {
+	if b := bonusBalance(t, db, id); b.Pending != 3*bonus.PointsPerPassenger {
 		t.Fatalf("balance after a repeat ride = %+v", b)
 	}
 
@@ -90,7 +104,7 @@ func TestBonusPointsForEnrolledDriversOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	ridePast(t, db, driver, p2)
-	if b := bonusBalance(t, db, id); b.Earned != 3*bonus.PointsPerPassenger {
+	if b := bonusBalance(t, db, id); b.Pending != 3*bonus.PointsPerPassenger {
 		t.Fatalf("a disabled driver got points: %+v", b)
 	}
 	awards, err := db.BonusAwards(ctx, id)
@@ -136,7 +150,7 @@ func TestBonusCancelAndRebookPaysOnce(t *testing.T) {
 	if s := tripStatus(t, db, trip); s != "completed" {
 		t.Fatalf("trip = %s", s)
 	}
-	if b := bonusBalance(t, db, id); b.Earned != bonus.PointsPerPassenger {
+	if b := bonusBalance(t, db, id); b.Pending != bonus.PointsPerPassenger || b.Earned != 0 {
 		t.Fatalf("balance = %+v", b)
 	}
 }
@@ -158,7 +172,7 @@ func TestBonusEnrollmentWaitsForTheAccount(t *testing.T) {
 	p, _ := mkUser(t, db, "Oraz")
 	ridePast(t, db, user, p)
 	d, err := db.BonusDriverByUser(ctx, user)
-	if err != nil || d.ID != id || d.Phone != phone || d.Balance.Earned != bonus.PointsPerPassenger {
+	if err != nil || d.ID != id || d.Phone != phone || d.Balance.Pending != bonus.PointsPerPassenger {
 		t.Fatalf("driver = %+v %v", d, err)
 	}
 	if _, err := db.CreateBonusDriver(ctx, phone, "", "x"); !errors.Is(err, bonus.ErrAlreadyEnrolled) {
@@ -189,6 +203,10 @@ func TestBonusPayoutsAndVoids(t *testing.T) {
 	pay := func(points int, request string) (bonus.Payout, bool, error) {
 		return db.PayBonus(ctx, bonus.PayoutInput{DriverID: id, RequestID: request, Points: points, PaidBy: "Shalar"}, now)
 	}
+	if _, _, err := pay(10, randomID(t)); !errors.Is(err, bonus.ErrInsufficientPoints) {
+		t.Fatalf("payout of points under review = %v", err)
+	}
+	confirmAll(t, db, id)
 	if _, _, err := pay(80, randomID(t)); !errors.Is(err, bonus.ErrInsufficientPoints) {
 		t.Fatalf("payout above the balance = %v", err)
 	}
@@ -233,6 +251,7 @@ func TestBonusConcurrentPayoutsNeverOverspend(t *testing.T) {
 		riders = append(riders, p)
 	}
 	ridePast(t, db, driver, riders...)
+	confirmAll(t, db, id)
 	const tries = 8
 	errs := make([]error, tries)
 	requests := make([]string, tries)
@@ -368,7 +387,7 @@ func TestDeletingAnAccountErasesItsLocationsAndEndsTheProgramme(t *testing.T) {
 		t.Fatalf("%d locations left, %v", left, err)
 	}
 	d, err := db.BonusDriver(ctx, id)
-	if err != nil || d.Active || !d.Deleted || d.Phone != "" || d.FirstName != "" || d.Balance.Earned != bonus.PointsPerPassenger {
+	if err != nil || d.Active || !d.Deleted || d.Phone != "" || d.FirstName != "" || d.Balance.Pending != bonus.PointsPerPassenger {
 		t.Fatalf("driver = %+v %v", d, err)
 	}
 	on := true

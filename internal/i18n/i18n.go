@@ -30,6 +30,7 @@ var messages = map[string][3]string{ // tk, ru, en
 	"USER_UNAVAILABLE":     {"Bu ulanyjy bilen syýahat edip bolmaýar", "Поездка с этим пользователем недоступна", "You cannot travel with this user"},
 	"ALREADY_ENROLLED":     {"Bu belgi eýýäm sanawda bar", "Этот номер уже в списке", "This number is already on the list"},
 	"INSUFFICIENT_POINTS":  {"Ballar ýeterlik däl", "Недостаточно баллов", "Not enough points"},
+	"AWARD_VOIDED":         {"Bu ballar ýatyryldy", "Эти баллы уже отменены", "These points were taken back"},
 	"POINTS_PAID":          {"Bu ballar eýýäm tölendi", "Эти баллы уже выплачены", "These points were already paid out"},
 	"REQUEST_REUSED":       {"Bu töleg eýýäm hasaba alyndy", "Эта выплата уже записана", "This payout was already recorded"},
 	"CHECKIN_CLOSED":       {"Ýerleşýän ýeri häzir kabul edilmeýär", "Сейчас местоположение не принимается", "Locations are not accepted now"},

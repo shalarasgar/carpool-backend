@@ -63,14 +63,16 @@ type adminBonusService interface {
 	Enroll(ctx context.Context, a staff.Actor, phone, note string) (bonus.Driver, error)
 	// UpdateDriver changes the note or switches the enrollment on or off.
 	UpdateDriver(ctx context.Context, id string, u bonus.DriverUpdate) (bonus.Driver, error)
-	// Trips lists a driver's trips that brought points, newest first.
-	Trips(ctx context.Context, id string, suspiciousOnly bool, page, limit int) ([]bonus.TripAwards, bool, error)
+	// Trips lists a driver's trips with passengers, newest first.
+	Trips(ctx context.Context, id string, filter bonus.TripFilter, page, limit int) ([]bonus.TripAwards, bool, error)
 	// Passengers sums a driver's passengers, the most frequent first.
 	Passengers(ctx context.Context, id string, page, limit int) ([]bonus.Rider, bool, error)
 	// Operations lists a driver's payouts and points taken back, newest first.
 	Operations(ctx context.Context, id string, page, limit int) ([]bonus.Operation, bool, error)
 	// Pay records a payout. repeated is true for a request that was recorded before.
 	Pay(ctx context.Context, a staff.Actor, in bonus.PayoutInput) (p bonus.Payout, repeated bool, err error)
+	// Confirm counts points that waited for a review. changed is false when they counted already.
+	Confirm(ctx context.Context, a staff.Actor, awardID string) (d bonus.Driver, changed bool, err error)
 	// Void takes the points of an award back. changed is false when that had been done.
 	Void(ctx context.Context, a staff.Actor, awardID, reason string) (d bonus.Driver, changed bool, err error)
 }
@@ -85,6 +87,8 @@ type bonusService interface {
 	MyTrip(ctx context.Context, userID, tripID string) (bonus.TripAwards, error)
 	// CheckinState tells whether a trip asks the caller for locations.
 	CheckinState(ctx context.Context, userID, tripID string) (bonus.CheckinState, error)
+	// PassengerCheckins tells which locations the caller's phone should send now.
+	PassengerCheckins(ctx context.Context, userID string) (bonus.PassengerCheckins, error)
 	// Checkin records where the caller is at a stage of a trip.
 	Checkin(ctx context.Context, userID, tripID string, c bonus.Checkin) error
 }

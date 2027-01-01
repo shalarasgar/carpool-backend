@@ -144,6 +144,7 @@ const (
 	ActionBonusEnroll     = "bonus.enroll"
 	ActionBonusUpdate     = "bonus.update"
 	ActionBonusPayout     = "bonus.payout"
+	ActionBonusConfirm    = "bonus.confirm"
 	ActionBonusVoid       = "bonus.void"
 	// ActionAppVersionUpdate changes the app update policy (target: platform).
 	ActionAppVersionUpdate = "app_version.update"

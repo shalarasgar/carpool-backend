@@ -54,6 +54,11 @@ var texts = map[ride.NotificationType][3]string{
 		"Поездка {route} скоро начнётся",
 		"The trip {route} starts soon",
 	},
+	ride.NoteTripStarted: {
+		"{route} syýahaty başlandy. Ak ýol!",
+		"Поездка {route} началась. Счастливого пути!",
+		"The trip {route} has started. Have a good journey!",
+	},
 	ride.NoteTripCompleted: {
 		"{route} syýahaty tamamlandy. Ýol ýoldaşlaryňyza baha beriň",
 		"Поездка {route} завершена. Оцените попутчиков",

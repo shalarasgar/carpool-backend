@@ -17,9 +17,9 @@ const (
 const (
 	// checkinOpens is how long before departure the start can be confirmed.
 	checkinOpens = 2 * time.Hour
-	// checkinCloses is how long after the planned arrival a location is still accepted; a
+	// CheckinCloses is how long after the planned arrival a location is still accepted; a
 	// phone without internet sends it late.
-	checkinCloses = 72 * time.Hour
+	CheckinCloses = 72 * time.Hour
 	// clockSkew is how far ahead of the server a phone's clock may run.
 	clockSkew = 10 * time.Minute
 	// CheckinRetention is how long locations are kept: long enough to review a payout.
@@ -62,7 +62,7 @@ func (c Checkin) CheckTime(departsAt, arrivesAt, now time.Time) error {
 	if c.Stage == StageStart {
 		opens = departsAt.Add(-checkinOpens)
 	}
-	if c.RecordedAt.Before(opens) || c.RecordedAt.After(now.Add(clockSkew)) || now.After(arrivesAt.Add(checkinCloses)) {
+	if c.RecordedAt.Before(opens) || c.RecordedAt.After(now.Add(clockSkew)) || now.After(arrivesAt.Add(CheckinCloses)) {
 		return ErrCheckinClosed
 	}
 	return nil

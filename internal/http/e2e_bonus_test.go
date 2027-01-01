@@ -49,15 +49,23 @@ func TestBonusEndToEnd(t *testing.T) {
 	for _, token := range []string{driver, passenger} {
 		e.call("POST", "/v1/trips/"+tripID+"/checkin", token, checkinBody("start", 37.95, 58.38), http.StatusNoContent)
 	}
+	due := e.call("GET", "/v1/me/checkins", passenger, nil, http.StatusOK)
+	if len(due["due"].([]any)) != 0 || len(due["upcoming"].([]any)) != 0 {
+		t.Fatalf("on the way = %v", due)
+	}
 	e.call("POST", "/v1/trips/"+tripID+"/complete", driver, nil, http.StatusOK)
+	due = e.call("GET", "/v1/me/checkins", passenger, nil, http.StatusOK)
+	if list := due["due"].([]any); len(list) != 1 || list[0].(map[string]any)["stage"] != "end" || list[0].(map[string]any)["trip_id"] != tripID {
+		t.Fatalf("after the trip = %v", due)
+	}
 
 	mine := e.call("GET", "/v1/me/bonus", driver, nil, http.StatusOK)
-	if mine["enrolled"] != true || mine["balance"].(float64) != 10 {
+	if mine["enrolled"] != true || mine["balance"].(float64) != 0 || mine["pending"].(float64) != 10 {
 		t.Fatalf("mine = %v", mine)
 	}
 	history := e.call("GET", "/v1/me/bonus/history", driver, nil, http.StatusOK)["items"].([]any)
 	line := history[0].(map[string]any)["trip"].(map[string]any)
-	if len(history) != 1 || line["passengers"].(float64) != 1 || line["points"].(float64) != 10 {
+	if len(history) != 1 || line["passengers"].(float64) != 1 || line["points"].(float64) != 0 || line["pending"].(float64) != 10 {
 		t.Fatalf("history = %v", history)
 	}
 	detail := e.call("GET", "/v1/me/bonus/trips/"+tripID, driver, nil, http.StatusOK)
@@ -73,20 +81,28 @@ func (e e2e) checkAdminBonus(t *testing.T, id, driverPhone string) {
 	t.Helper()
 	base := "/admin/v1/bonus/drivers/" + id
 	list := e.call("GET", "/admin/v1/bonus/drivers?q="+driverPhone[4:], e2eAdminToken, nil, http.StatusOK)["items"].([]any)
-	if len(list) != 1 || list[0].(map[string]any)["balance"].(float64) != 10 {
+	if len(list) != 1 || list[0].(map[string]any)["pending"].(float64) != 10 {
 		t.Fatalf("list = %v", list)
 	}
 	// Nobody confirmed the arrival.
-	trips := e.call("GET", base+"/trips?suspicious=true", e2eAdminToken, nil, http.StatusOK)["items"].([]any)
+	trips := e.call("GET", base+"/trips?filter=suspicious", e2eAdminToken, nil, http.StatusOK)["items"].([]any)
 	if len(trips) != 1 {
 		t.Fatalf("suspicious trips = %v", trips)
 	}
 	award := trips[0].(map[string]any)["awards"].([]any)[0].(map[string]any)
+	waiting := e.call("GET", base+"/trips?filter=pending", e2eAdminToken, nil, http.StatusOK)["items"].([]any)
+	if len(waiting) != 1 || award["status"] != "pending" {
+		t.Fatalf("waiting = %v, award = %v", waiting, award)
+	}
 	if award["ordinal"].(float64) != 1 || award["flags"].([]any)[0] != "location_missing" {
 		t.Fatalf("award = %v", award)
 	}
 	if p := e.call("GET", base+"/passengers", e2eAdminToken, nil, http.StatusOK)["items"].([]any); len(p) != 1 {
 		t.Fatalf("passengers = %v", p)
+	}
+	confirmed := e.call("POST", "/admin/v1/bonus/awards/"+award["id"].(string)+"/confirm", e2eAdminToken, nil, http.StatusOK)
+	if confirmed["balance"].(float64) != 10 || confirmed["pending"].(float64) != 0 {
+		t.Fatalf("confirmed = %v", confirmed)
 	}
 	request := "aaaaaaaa-0000-4000-8000-" + driverPhone[1:12] + "0"
 	poor := e.call("POST", base+"/payouts", e2eAdminToken, map[string]any{"points": 40, "request_id": request}, http.StatusConflict)
